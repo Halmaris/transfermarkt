@@ -1,0 +1,12 @@
+# Python 3.12. Package versions used for tables, forecasts and model selection.
+numpy==2.5.1
+pandas==3.0.5
+scipy==1.18.0
+scikit-learn==1.9.0
+threadpoolctl==3.6.0
+torch==2.10.0
+optuna==4.9.0
+catboost==1.2.10
+matplotlib==3.11.1
+# Required only for reading raw event feeds and constructing Parquet features.
+pyarrow

@@ -1,0 +1,21 @@
+# Only research code, independent evidence and aggregate outputs are public.
+*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/requirements.txt
+!/[0-9][0-9]_*.py
+!/[0-9][0-9]_*.R
+!/code/
+!/code/*.py
+!/code/*.R
+!/code/statsbomb_excluded_columns.txt
+!/data/
+!/data/README.md
+!/data/injury_evidence.csv
+!/data/contract_evidence.csv
+!/data/international_evidence.csv
+!/data/fee_evidence.csv
+!/data/additional_fees.csv
+!/results/
+!/results/published.zip

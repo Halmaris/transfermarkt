@@ -1,0 +1,150 @@
+"""Audit the direction mixture against the original forecasts on the same player dates."""
+import numpy as np
+import pandas as pd
+from scipy.special import ndtr
+
+from analyse import CASE, NEW, ROLES, SOURCES, KEY, METRICS, forecast, intervals, losses, read_json, scores
+from dated_results import by_origin
+from direction_model import STUDY, N_TRIALS, reference
+
+
+def check_medians(df):
+    """Check that the mixture CDF straddles one half at every stored median."""
+    p=df[['p_down','p_zero','p_up']].to_numpy()
+    np.testing.assert_allclose(p.sum(axis=1),1.,atol=2e-12)
+    assert (p>=0).all() and (p<=1).all()
+    assert df[['sigma_down','sigma_up']].gt(0).all().all()
+    z=df.y_hat.to_numpy()
+    assert np.isfinite(df[['mu_down','mu_up','sigma_down','sigma_up','y_hat']]).all().all()
+    for col,direction,flag in [('down',0,z<0),('up',2,z>0)]:
+        prob=ndtr((np.log(np.abs(z[flag]))-df.loc[flag,'mu_'+col])/df.loc[flag,'sigma_'+col])
+        np.testing.assert_allclose(p[flag,direction]*(1-prob),.5,atol=1e-10)
+    assert (p[z==0,0]<=.5).all() and (p[z==0,2]<=.5).all()
+
+
+def exhibits(root,cohorts,selected,n,row,table,labels):
+    dated = []
+    exp=root/NEW
+    metric_rows=[];contrasts=[];diagnostics=[];settings=[];body=[];source_effects=[]
+    for role,tag in zip(ROLES,['Out','GK']):
+        abs_loss={}
+        ds=cohorts[CASE,role]
+        t=ds['testowy']
+        stay=t.tm_eur_t.eq(t.tm_eur_h).to_numpy()
+        ids=t.index.get_level_values('tm_id')
+        ydir=np.sign(t.y.to_numpy()).astype(int)+1
+        priors=np.bincount(np.sign(pd.concat([ds['uczacy'],ds['walidacyjny']]).y.to_numpy()).astype(int)+1,minlength=3)
+        priors=priors/priors.sum()
+        onehot=np.eye(3)[ydir]
+        for source in SOURCES:
+            f=root/STUDY/role/source
+            meta=read_json(f/'done.json')
+            trials=pd.read_csv(f/'trials.csv')
+            assert len(trials)==N_TRIALS==meta['trials'] and trials.state.eq('COMPLETE').all() and trials.number.nunique()==N_TRIALS
+            assert np.isfinite(trials.value).all() and np.isclose(trials.value.min(),meta['val_log_mae'])
+            opt=trials.set_index('number').loc[meta['trial']]
+            for k,v in meta['params'].items():np.testing.assert_allclose(opt['params_'+k],v)
+            assert np.isclose(opt['value'],meta['val_log_mae']) and meta['n_test']==len(t)
+            assert (meta['role'],meta['source'])==(role,source)
+            prof=read_json(f/'refit.json')
+            assert prof['parameters']==meta['parameters'] and prof['max_abs_difference']<1e-10
+
+            settings.append({'role':role,'source':source,'mask':meta['regime'],'trial':meta['trial'],'validation_log_mae':meta['val_log_mae'],'parameters':meta['parameters'],**meta['params']})
+            data=pd.read_csv(f/'forecasts.csv.gz',float_precision='round_trip').set_index(KEY,verify_integrity=True).sort_index()
+            pd.testing.assert_index_equal(data.index,t.index)
+            pd.testing.assert_frame_equal(data[['h','tm_eur_t','tm_eur_h']],t[['h','tm_eur_t','tm_eur_h']],check_dtype=False)
+            np.testing.assert_allclose(data.y,np.log(t.tm_eur_h/t.tm_eur_t),atol=1e-12)
+            check_medians(data)
+            ref=reference(exp,role,source)
+            assert meta['regime']==ref.wejscie
+            old=selected.query('badanie==@CASE and grupa==@role and wariant==@source')
+            assert len(old)==1
+            settings[-1].update(scalar_validation_mae=ref.mae_log_walidacja,
+                                original_validation_mae=old.iloc[0].mae_log_walidacja,
+                                original_model=old.iloc[0].metoda,fit_s=prof['fit_s'],predict_s=prof['predict_s'],refit_difference=prof['max_abs_difference'],
+                                would_select_mixture=meta['val_log_mae']<old.iloc[0].mae_log_walidacja)
+            base={'mixture':data.y_hat.to_numpy(),'scalar_mlp':forecast(exp,ref,t)[0],
+                  'original_selected':forecast(exp,old.iloc[0],t)[0],'persistence':np.zeros(len(t))}
+            raw={model:losses(t,pred) for model,pred in base.items()}
+            abs_loss[source]=raw['mixture'][:,0]
+            if source==SOURCES[-1]:
+                dated.extend(by_origin(t,role,raw['scalar_mlp'][:,0],raw['mixture'][:,0]))
+            for model,matrix in raw.items():
+                for sample,mask in [('all',np.ones(len(t),dtype=bool)),('changed',~stay),('unchanged',stay)]:
+                    metric_rows.append(dict(role=role,source=source,model=model,sample=sample,n=int(mask.sum()),**dict(zip(METRICS,scores(matrix[mask])))))
+            comp=['scalar_mlp','original_selected','persistence']
+            delta=intervals(ids,np.column_stack([raw['mixture'][:,0]-raw[model][:,0] for model in comp]))
+            for model,(est,lo,hi) in zip(comp,delta):
+                contrasts.append(dict(role=role,source=source,reference=model,delta_MAE_EUR=est,lower=lo,upper=hi))
+            probs=data[['p_down','p_zero','p_up']].to_numpy()
+            zero=data.y_hat.eq(0).to_numpy()
+            diag=dict(role=role,source=source,n=len(t),actual_zero=int(stay.sum()),predicted_zero=int(zero.sum()),
+                      correct_zero=int((zero&stay).sum()),zero_recall=(zero&stay).sum()/stay.sum(),
+                      zero_precision=(zero&stay).sum()/zero.sum() if zero.any() else np.nan,
+                      multiclass_accuracy=(probs.argmax(axis=1)==ydir).mean(),
+                      multiclass_brier=np.square(probs-onehot).sum(1).mean(),
+                      prior_brier=np.square(priors-onehot).sum(1).mean())
+            diagnostics.append(diag)
+            if source==SOURCES[-1]:
+                n[tag+'MixtureZero']=f'{zero.mean()*100:.1f}'
+                n[tag+'TrueZero']=f'{stay.mean()*100:.1f}'
+        source_pairs=[('Add EA to TM',SOURCES[1],SOURCES[0]),('Add SB to TM',SOURCES[2],SOURCES[0]),
+                      ('Add EA to TM + SB',SOURCES[3],SOURCES[2]),('Add SB to TM + EA',SOURCES[3],SOURCES[1])]
+        est=intervals(ids,np.column_stack([abs_loss[a]-abs_loss[b] for _,a,b in source_pairs]))
+        for (contrast,_,_),(value,low,high) in zip(source_pairs,est):
+            source_effects.append(dict(role=role,contrast=contrast,estimate=value,lower=low,upper=high))
+    data=pd.DataFrame(metric_rows)
+    delta=pd.DataFrame(contrasts)
+    for role in ROLES:
+        test=data.query('role==@role and model=="mixture" and sample=="all"').set_index('source')
+        paired=delta.query('role==@role and reference=="scalar_mlp"').set_index('source')
+        scalar=data.query('role==@role and model=="scalar_mlp" and sample=="all"').set_index('source')
+        for source in SOURCES:
+            x=test.loc[source];difference=paired.loc[source]
+            values=[scalar.loc[source,'mae_eur'],x.mae_eur]
+            np.testing.assert_allclose(values[1]-values[0],difference.delta_MAE_EUR,atol=1e-6)
+            cells=[f'{v/1000:,.1f}' for v in values]
+            if values[0]!=values[1]:
+                j=int(np.argmin(values))
+                cells[j]=r'\textbf{'+cells[j]+'}'
+            dat=difference[['delta_MAE_EUR','lower','upper']].to_numpy(dtype=float)/1000
+            name='Outfield' if role=='pole' else 'GK'
+            body.append(row(name if source==SOURCES[0] else '',labels[source],*cells,f'{dat[0]:+.1f} [{dat[1]:+.1f}, {dat[2]:+.1f}]'))
+        if role==ROLES[0]:body.append(r'\addlinespace')
+
+    optima=pd.DataFrame(settings)
+    n['DirectionSelected']=int(optima.would_select_mixture.sum())
+    for role,tag in zip(ROLES,['Out','GK']):
+        sub=delta.query('role==@role and reference=="scalar_mlp"')
+        effect=sub.set_index('source').loc[SOURCES[-1]]
+        for k,field in [('Gain','delta_MAE_EUR'),('Low','upper'),('High','lower')]:
+            n[tag+'Mixture'+k]=f'{-effect[field]/1000:.1f}'
+        n[tag+'DirectionWins']=int(sub.delta_MAE_EUR.lt(0).sum())
+        a=data.query('role==@role and source=="tm_fifa_statsbomb"')
+        for sample,label in [('changed','Changed'),('unchanged','Stay')]:
+            values=a.query('sample==@sample').set_index('model').mae_eur
+            n[tag+'Direction'+label]=f'{(values["mixture"]-values["scalar_mlp"])/1000:+.1f}'
+    n['DirectionTrials']=N_TRIALS*len(settings)
+    assert len(settings)==8 and len(data)==8*4*3
+    hyper=[]
+    for z in optima.itertuples():
+        role='Outfield' if z.role=='pole' else 'GK'
+        hyper.append(row(role,labels[z.source],z.width,z.embedding_dim,f'{z.dropout:.3f}',f'{z.lr:.5f}',z.epochs,
+                         f'{z.parameters:,}',f'{z.fit_s:.2f}',f'{z.predict_s*1000:.1f}'))
+    source_df=pd.DataFrame(source_effects)
+    z=source_df.set_index(['role','contrast']).loc['pole','Add SB to TM + EA']
+    n.update(MixEventsGivenEAGain=-z.estimate/1000,MixEventsGivenEALow=-z.upper/1000,MixEventsGivenEAHigh=-z.lower/1000)
+    source_rows=[]
+    for contrast,part in source_df.groupby('contrast',sort=False):
+        result=[]
+        for role in ROLES:
+            z=part.set_index('role').loc[role]
+            estimate=f'{z.estimate/1000:+.1f}'
+            if z.lower>0 or z.upper<0:estimate=r'\textbf{'+estimate+'}'
+            result.append(f'{estimate} [{z.lower/1000:+.1f}, {z.upper/1000:+.1f}]')
+        source_rows.append(row(contrast,*result))
+    return pd.DataFrame(dated), {'direction-optima.tex':table('llrrrrrrrr',['Role','Inputs','$w$','Emb.','Drop.','Rate','Ep.','Weights','Fit (s)','Pred. (ms)'],hyper),
+            'direction-sources.tex':table('lrr',['Source comparison',r'Outfield: $\Delta$MAE [95\% CI]',r'Goalkeepers: $\Delta$MAE [95\% CI]'],source_rows),
+            'direction-sources.csv':source_df.to_csv(index=False),'direction.tex':table('llrrr',['Role','Inputs',r'Scalar MAE $\downarrow$',r'Mixture MAE $\downarrow$',r'$\Delta$MAE [95\% CI]'],body),
+            'direction-metrics.csv':data.to_csv(index=False),'direction-contrasts.csv':delta.to_csv(index=False),
+            'direction-diagnostics.csv':pd.DataFrame(diagnostics).to_csv(index=False),'direction-settings.csv':pd.DataFrame(settings).to_csv(index=False)}
