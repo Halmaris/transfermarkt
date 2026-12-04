@@ -1,70 +1,212 @@
-# Reproduce the main source comparison from the released aggregate errors.
+# Reproduce the source comparison and typeset the study figures.
 suppressPackageStartupMessages({
   library(dplyr)
+  library(tidyr)
   library(ggplot2)
+  library(tikzDevice)
 })
+
+draw_manuscript_figures <- function(folder) {
+  previous <- setwd(folder)
+  on.exit(setwd(previous))
+  read_plot <- function(name) read.csv(paste0(name, '.csv'), check.names = FALSE)
+  ink <- '#182C43'
+  blue <- '#15559B'
+  orange <- '#B84B00'
+  stone <- '#8493A1'
+  colours <- c(blue, orange)
+  old_theme <- theme_set(theme_minimal(base_size = 8) +
+    theme(text = element_text(colour = ink), axis.title = element_text(size = 8),
+          axis.text = element_text(size = 7), panel.grid.minor = element_blank(),
+          panel.grid.major = element_line(colour = '#E1E7EC', linewidth = .23),
+          strip.text = element_text(hjust = 0, face = 'bold', size = 8),
+          legend.position = 'bottom', legend.title = element_blank(),
+          legend.key.height = grid::unit(2.5, 'mm'), plot.margin = margin(4, 6, 3, 5)))
+  on.exit(theme_set(old_theme), add = TRUE)
+  role_panels <- function(x) factor(x, c('pole','bramka'), c('(a) Outfield','(b) Goalkeepers'))
+  # All labels pass through TeX. Fixed metadata lets the audit compare rerendered vector PDFs.
+  save_tex <- function(p, name, height) {
+    path <- paste0(name, '.tex')
+    tikz(path, standAlone = TRUE, width = 5.85, height = height, sanitize = FALSE,
+         timestamp = FALSE, engine = 'pdftex')
+    print(p)
+    dev.off()
+    lines <- readLines(path, warn = FALSE)
+    writeLines(c('\\pdftrailerid{}', '\\pdfinfoomitdate=1', '\\pdfsuppressptexinfo=15', lines), path)
+    status <- system2('pdflatex', c('-interaction=batchmode','-halt-on-error',path), stdout = FALSE)
+    if (status != 0L) stop(paste(tail(readLines(paste0(name,'.log')), 18), collapse = '\n'))
+  }
+  d <- read_plot('source-contrasts') %>% mutate(panel = role_panels(role),
+    input = factor(contrast, levels = rev(c('EA','Events','EA | events','Events | EA')),
+                   labels = rev(c('EA added to TM','Events added to TM','EA added to TM + events','Events added to TM + EA'))))
+  p <- ggplot(d, aes(estimate_EUR/1000, input, colour = panel)) +
+    geom_vline(xintercept = 0, colour = stone, linetype = 2) +
+    geom_segment(aes(x = lower_EUR/1000, xend = upper_EUR/1000, yend = input), linewidth = .65) +
+    geom_point(aes(shape = panel), size = 1.8) + facet_wrap(~panel, scales = 'free_x') +
+    scale_x_continuous(breaks = scales::breaks_pretty(4), expand = expansion(mult = .035)) +
+    scale_colour_manual(values = colours, guide = 'none') + guides(shape = 'none') +
+    labs(x = 'Change in MAE (EUR thousands)', y = NULL)
+  save_tex(p,'sources',2.05)
+  if (file.exists('horizons.csv')) {
+    d <- read_plot('horizons') %>% mutate(panel = role_panels(role),
+      set = factor(paste(horizon,sample),c('Six months All','Six months Changed','One year All','One year Changed'),
+                   c('6m: all','6m: changed','1y: all','1y: changed')))
+    h <- d %>% pivot_longer(ends_with('million'), names_to = 'model', values_to = 'mae') %>%
+      mutate(model = if_else(model == 'model_MAE_million','Three sources','Persistence'))
+    p <- ggplot(d,aes(set)) + geom_segment(aes(xend = set,y = persistence_MAE_million,yend = model_MAE_million),colour=stone) +
+      geom_point(data=h,aes(y=mae,colour=model,shape=model),size=2) + facet_wrap(~panel) +
+      scale_colour_manual(values=c('#546574',blue)) + scale_shape_manual(values=c(1,18)) +
+      labs(x=NULL,y='MAE (EUR millions)')
+    save_tex(p,'horizons',2.40)
+  }
+  if (file.exists('importance.csv')) {
+    importance <- read_plot('importance')
+    stopifnot(all(importance$source == 'tm_fifa_statsbomb'), all(importance$model == 'mixture_both'))
+    families <- c('Player and club context','Valuation history','Injury history','Club appearances','International career',
+                  'EA ratings','Match events','Contract','Public attention')
+    d <- importance %>%
+      pivot_longer(c(delta_log_mae,mean_abs_shap),names_to='metric',values_to='value') %>%
+      mutate(panel=factor(metric,c('delta_log_mae','mean_abs_shap'),c('(a) Permutation loss','(b) Mean absolute SHAP')),
+             role=if_else(role=='pole','Outfield','Goalkeepers'), group=factor(group,rev(families)))
+    p <- ggplot(d,aes(value,group,colour=role,shape=role)) + geom_vline(xintercept=0,colour=stone) +
+      geom_point(position=position_dodge(width=.45),size=1.65) + facet_wrap(~panel,scales='free_x') +
+      scale_colour_manual(values=c(Goalkeepers=orange,Outfield=blue)) + labs(x='Log-change units',y=NULL)
+    save_tex(p,'importance',2.80)
+  }
+  if (file.exists('fee-points.csv') && file.exists('local-shap.csv')) {
+    d <- read_plot('fee-points') %>% mutate(x=(fee_eur-tm_eur_t)/1e6,y=(forecast-tm_eur_t)/1e6)
+    # Crop the display only. All deals remain in the fee-error calculations.
+    limits <- c(-12,16)
+    stopifnot(all(as.logical(d$in_view) == dplyr::between(d$x,limits[1],limits[2])))
+    shown <- d %>% filter(as.logical(in_view))
+    cases <- shown %>% filter(!is.na(number)) %>% arrange(number)
+    # tikzDevice receives ASCII TeX accents to preserve player names in the vector PDF.
+    accents <- c('Á'="\\'{A}", 'ü'='\\"{u}', 'ğ'='\\u{g}', 'ć'="\\'{c}", 'ń'="\\'{n}")
+    for (ch in names(accents)) cases$short <- gsub(ch, accents[[ch]], cases$short, fixed=TRUE)
+    # The two cases at the same coordinates start their labels on opposite sides.
+    offset <- c(.8,2,1.3,1.2,-1.7,1.3,-1.7,-1.1,1.3,-1.8)
+    p <- ggplot(shown,aes(x,y)) +
+      geom_abline(slope=1,intercept=0,colour=orange,linetype=2,linewidth=.45) +
+      geom_hline(yintercept=0,colour=stone,linewidth=.35) +
+      geom_vline(xintercept=0,colour=stone,linewidth=.35) +
+      geom_point(shape=16,colour='#65778A',alpha=.58,size=1.5) +
+      geom_point(data=cases,shape=16,colour=blue,size=2.2) +
+      ggrepel::geom_label_repel(data=cases,aes(label=short),seed=42,nudge_y=offset,
+        xlim=c(-10.5,14),ylim=c(-5.3,10.5),max.overlaps=Inf,max.iter=6000,max.time=Inf,
+        min.segment.length=0,point.padding=.28,box.padding=.28,label.padding=.13,
+        label.size=.1,colour=blue,fill='white',size=2.65,segment.colour=blue,segment.size=.27) +
+      scale_x_continuous(breaks=c(-12,-8,-4,0,4,8,12,16)) +
+      coord_fixed(xlim=limits+c(-.2,.2),ylim=range(c(shown$y,-5.7,11))+c(-.35,.2),expand=FALSE) +
+      labs(x='Reported fee minus origin quotation (EUR millions)',y='Forecast minus origin quotation (EUR millions)')
+    save_tex(p,'fee-scatter',3.65)
+    d <- read_plot('local-shap') %>% mutate(contribution = contribution_eur/1e6)
+    # Path endpoints are the player's reference plus all signed family contributions.
+    d <- d %>% mutate(panel = case_when(player=='Victor Froholdt' ~ '(a) V. Froholdt',
+       player=='Sebastian Szymański' ~ "(b) S. Szyma\\'nski", TRUE ~ '(c) L. Chevalier')) %>%
+      arrange(panel,desc(abs(contribution))) %>% group_by(panel) %>% mutate(
+        term=if_else(row_number()<=4,group,'Other families')) %>% group_by(panel,term) %>%
+      summarise(v=sum(contribution),ref=first(reference_eur)/1e6,forecast=first(forecast_eur)/1e6,.groups='drop') %>%
+      arrange(panel,term=='Other families',desc(abs(v))) %>% group_by(panel) %>%
+      mutate(start=ref+cumsum(v)-v, end=start+v, pos=6-row_number()) %>% ungroup()
+    short_names <- c('Player and club context'='Player / club','Club appearances'='Appearances','Valuation history'='Valuations','International career'='Int. career','Public attention'='Attention')
+    d <- d %>% mutate(label=paste0(coalesce(unname(short_names[term]),term),' ($',sprintf('%+.2f',v),'$)'),
+                      direction=if_else(v>=0,'Increase','Decrease'))
+    # Stack panels so each price scale and contribution label remains legible at publication width.
+    parts <- lapply(split(d,d$panel), function(z) {
+      ends <- data.frame(pos=c(6,0), x=c(z$ref[1],z$forecast[1]), label=c('Reference','Forecast'))
+      ggplot(z) + geom_segment(aes(x=start,xend=end,y=pos,yend=pos,colour=direction),linewidth=2.7,lineend='butt') +
+        geom_segment(aes(x=end,xend=end,y=pos,yend=pos-1),linewidth=.25,linetype=3,colour=stone) +
+        geom_point(data=ends,aes(x=x,y=pos),shape=18,size=2.3,colour=ink) +
+        geom_text(data=ends,aes(x=x,y=pos,label=sprintf('%.2f',x)),hjust=-.24,size=2.5) +
+        scale_y_continuous(breaks=c(ends$pos,z$pos),labels=c(ends$label,z$label),limits=c(-.35,6.45)) +
+        scale_x_continuous(expand=expansion(mult=c(.10,.22))) +
+        scale_colour_manual(values=c(Increase=blue,Decrease=orange),guide='none') +
+        labs(title=z$panel[1],x=NULL,y=NULL) + theme(plot.title=element_text(size=8,face='bold'),
+          panel.grid.major.y=element_blank(),axis.text.y=element_text(size=6.6))
+    })
+    p <- patchwork::wrap_plots(parts,ncol=1) + patchwork::plot_annotation(caption='EUR millions; each panel has its own horizontal scale.')
+    save_tex(p,'local-shap',5.05)
+  }
+  if (file.exists('learning.csv')) {
+    d <- read_plot('learning') %>% mutate(panel=role_panels(role))
+    best <- d %>% filter(split=='Validation') %>% group_by(panel) %>% slice_min(log_mae,n=1,with_ties=FALSE)
+    p <- ggplot(d,aes(epoch,log_mae,colour=split,linetype=split)) +
+      geom_vline(data=best,aes(xintercept=epoch),inherit.aes=FALSE,linetype='dotted',colour=ink,linewidth=.35) +
+      geom_line(linewidth=.6) +
+      geom_point(size=1) + facet_wrap(~panel,scales='free') + scale_colour_manual(values=colours) +
+      scale_x_continuous(breaks=scales::breaks_pretty(6)) + labs(x='Completed epoch',y='Mean absolute log error')
+    save_tex(p,'learning',2.35)
+  }
+}
+
+reproduce_comparison <- function(args) {
+  if (length(args) > 1) stop('Supply at most one directory of refitted aggregate tables.')
+  folder <- tempfile('valuation-')
+  dir.create(folder)
+  if (length(args) == 0) {
+    unzip('results/published.zip', exdir = folder)
+    plot_dir <- 'results/reproduced'
+  } else {
+    files <- file.path(args[1], paste0(c('primary-scores', 'primary-validation', 'source-contrasts',
+                                        'source-by-entry', 'source-entry-by-origin'), '.csv'))
+    stopifnot(all(file.exists(files)), all(file.copy(files, folder)))
+    plot_dir <- file.path(args[1], 'figures_tables')
+  }
+  dir.create(plot_dir, showWarnings = FALSE, recursive = TRUE)
+  entries <- read.csv(file.path(folder, 'source-by-entry.csv'))
+  scores <- read.csv(file.path(folder, 'primary-scores.csv'))
+  stopifnot(!anyDuplicated(entries[c('role', 'endpoint')]), all(entries$n > 0))
+  comparison <- entries %>%
+    group_by(role) %>%
+    summarise(observations = sum(n),
+              carried_pct = 100 * sum(n[endpoint == 'carried']) / sum(n),
+              base_eur = weighted.mean(tm_fifa_mae_eur, n),
+              full_eur = weighted.mean(tm_fifa_statsbomb_mae_eur, n),
+              gain_eur = weighted.mean(gain_eur, n), .groups = 'drop') %>%
+    mutate(gain_pct = 100 * gain_eur / base_eur)
+  # These two independently stored scores must agree with the stratified reconstruction.
+  for (source in c('tm_fifa', 'tm_fifa_statsbomb')) {
+    totals <- scores %>% filter(.data$source == .env$source) %>% arrange(role)
+    actual <- comparison %>% arrange(role)
+    reference <- if (source == 'tm_fifa') actual$base_eur else actual$full_eur
+    stopifnot(identical(actual$role, totals$role), all(actual$observations == totals$n),
+              isTRUE(all.equal(reference, totals$mae_eur, tolerance = 1e-9)))
+  }
+  write.csv(comparison, file.path(plot_dir, 'source_gain.csv'), row.names = FALSE)
+  print(comparison)
+
+  # A positive gain is a reduction in MAE relative to TM plus EA.
+  by_date <- read.csv(file.path(folder, 'source-entry-by-origin.csv')) %>%
+    filter(status %in% c('new_entry', 'carried')) %>%
+    mutate(role = recode(role, pole = 'Outfield', bramka = 'Goalkeepers'),
+           status = recode(status, new_entry = 'Fresh quotation', carried = 'Carry-forward'),
+           origin = factor(origin))
+  p <- ggplot(by_date, aes(x = gain_eur / 1000, y = status, colour = origin)) +
+    geom_vline(xintercept = 0, colour = 'grey55') +
+    geom_pointrange(aes(xmin = lower_eur / 1000, xmax = upper_eur / 1000),
+                    position = position_dodge(width = 0.5), orientation = 'y') +
+    facet_wrap(~role, scales = 'free_x') +
+    scale_colour_manual(values = c('#15559B', '#B84B00')) +
+    labs(x = 'MAE reduction (EUR thousands)', y = NULL, colour = 'Forecast origin') +
+    theme_minimal(base_size = 10) + theme(legend.position = 'bottom')
+  ggsave(file.path(plot_dir, 'source_gain_by_origin.pdf'), p, width = 8, height = 3.2)
+
+  # Report the validation-selected model, the benchmark and three test errors.
+  scores %>%
+    select(role, source, model, mask, val, n, mae_eur, rmse_eur, mape_proc) %>%
+    write.csv(file.path(plot_dir, 'selected_models.csv'), row.names = FALSE)
+
+  # Compile the manuscript's vector figures on the same numerical inputs.
+  Sys.setenv(SOURCE_DATE_EPOCH = '946684800', FORCE_SOURCE_DATE = '1')
+  draw_manuscript_figures(folder)
+  pdfs <- list.files(folder, pattern = '[.]pdf$', full.names = TRUE)
+  stopifnot(length(pdfs) > 0, all(file.copy(pdfs, plot_dir, overwrite = TRUE)))
+  message('Tables and figures written to ', plot_dir)
+}
+
 args <- commandArgs(trailingOnly = TRUE)
-if (length(args) > 1) stop('Supply at most one directory of refitted aggregate tables.')
-folder <- tempfile('valuation-')
-dir.create(folder)
-if (length(args) == 0) {
-  unzip('results/published.zip', exdir = folder)
-  plot_dir <- 'results/reproduced'
+if (length(args) == 2L && args[1] == '--manuscript-plots') {
+  draw_manuscript_figures(args[2])
 } else {
-  files <- file.path(args[1], paste0(c('primary-scores', 'primary-validation', 'source-contrasts',
-                                      'source-by-entry', 'source-entry-by-origin'), '.csv'))
-  stopifnot(all(file.exists(files)), all(file.copy(files, folder)))
-  plot_dir <- file.path(args[1], 'figures_tables')
+  reproduce_comparison(args)
 }
-dir.create(plot_dir, showWarnings = FALSE, recursive = TRUE)
-entries <- read.csv(file.path(folder, 'source-by-entry.csv'))
-scores <- read.csv(file.path(folder, 'primary-scores.csv'))
-stopifnot(!anyDuplicated(entries[c('role', 'endpoint')]), all(entries$n > 0))
-comparison <- entries %>%
-  group_by(role) %>%
-  summarise(observations = sum(n),
-            carried_pct = 100 * sum(n[endpoint == 'carried']) / sum(n),
-            base_eur = weighted.mean(tm_fifa_mae_eur, n),
-            full_eur = weighted.mean(tm_fifa_statsbomb_mae_eur, n),
-            gain_eur = weighted.mean(gain_eur, n), .groups = 'drop') %>%
-  mutate(gain_pct = 100 * gain_eur / base_eur)
-# These two independently stored scores must agree with the stratified reconstruction.
-for (source in c('tm_fifa', 'tm_fifa_statsbomb')) {
-  totals <- scores %>% filter(.data$source == .env$source) %>% arrange(role)
-  actual <- comparison %>% arrange(role)
-  reference <- if (source == 'tm_fifa') actual$base_eur else actual$full_eur
-  stopifnot(identical(actual$role, totals$role), all(actual$observations == totals$n),
-            isTRUE(all.equal(reference, totals$mae_eur, tolerance = 1e-9)))
-}
-write.csv(comparison, file.path(plot_dir, 'source_gain.csv'), row.names = FALSE)
-print(comparison)
-
-# A positive gain is a reduction in MAE relative to TM plus EA.
-by_date <- read.csv(file.path(folder, 'source-entry-by-origin.csv')) %>%
-  filter(status %in% c('new_entry', 'carried')) %>%
-  mutate(role = recode(role, pole = 'Outfield', bramka = 'Goalkeepers'),
-         status = recode(status, new_entry = 'Fresh quotation', carried = 'Carry-forward'),
-         origin = factor(origin))
-p <- ggplot(by_date, aes(x = gain_eur / 1000, y = status, colour = origin)) +
-  geom_vline(xintercept = 0, colour = 'grey55') +
-  geom_pointrange(aes(xmin = lower_eur / 1000, xmax = upper_eur / 1000),
-                  position = position_dodge(width = 0.5), orientation = 'y') +
-  facet_wrap(~role, scales = 'free_x') +
-  scale_colour_manual(values = c('#15559B', '#B84B00')) +
-  labs(x = 'MAE reduction (EUR thousands)', y = NULL, colour = 'Forecast origin') +
-  theme_minimal(base_size = 10) + theme(legend.position = 'bottom')
-ggsave(file.path(plot_dir, 'source_gain_by_origin.pdf'), p, width = 8, height = 3.2)
-
-# Report the validation-selected model, the benchmark and three test errors.
-scores %>%
-  select(role, source, model, mask, val, n, mae_eur, rmse_eur, mape_proc) %>%
-  write.csv(file.path(plot_dir, 'selected_models.csv'), row.names = FALSE)
-
-# Compile the manuscript's vector figures on the same numerical inputs.
-Sys.setenv(SOURCE_DATE_EPOCH = '946684800', FORCE_SOURCE_DATE = '1')
-script <- normalizePath('code/stat_plots.R')
-status <- system2('Rscript', c('--vanilla', shQuote(script), shQuote(folder)))
-if (status != 0L) stop('Figure generation failed. See the R and TeX requirements in README.md.')
-pdfs <- list.files(folder, pattern = '[.]pdf$', full.names = TRUE)
-stopifnot(length(pdfs) > 0, all(file.copy(pdfs, plot_dir, overwrite = TRUE)))
-message('Tables and figures written to ', plot_dir)

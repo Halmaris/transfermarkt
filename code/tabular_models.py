@@ -9,7 +9,6 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.preprocessing import OneHotEncoder, SplineTransformer
 from threadpoolctl import threadpool_limits
 
-
 def zaproponuj(metoda, trial):
     """Use the same tuning ranges across roles and source sets."""
     if metoda == 'gam':

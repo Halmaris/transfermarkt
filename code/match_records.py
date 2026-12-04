@@ -1,16 +1,56 @@
-"""Identify appearances from events and match players to Transfermarkt squads."""
-import argparse
+"""Read competition extracts, identify appearances and match players to Transfermarkt squads."""
+
 import csv
+import fcntl
 import gzip
+import hashlib
 import re
 import unicodedata
 import zipfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+
 import pyarrow as pa
 import pyarrow.csv as pacsv
-from pamiec_zdarzen_sb import lock_season, source_key, source_stream
+
+# Identify each event extract by its uncompressed content.
+
+
+@contextmanager
+def source_stream(path, member):
+    if member:
+        with zipfile.ZipFile(path) as archive, archive.open(member) as handle:
+            yield handle
+    else:
+        with Path(path).open('rb') as handle:
+            yield handle
+
+
+def source_key(path, member=''):
+    # Hash uncompressed CSV bytes so archived and loose seasons agree.
+    digest=hashlib.sha256()
+    with source_stream(path,member) as handle:
+        for block in iter(lambda:handle.read(2**20),b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+@contextmanager
+def lock_season(folder, key):
+    locks=folder/'.locks'
+    locks.mkdir(parents=True,exist_ok=True)
+    with (locks/('_'.join(map(str,key))+'.lock')).open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock,fcntl.LOCK_UN)
+
+
+# Identify appearances from events and match players to Transfermarkt squads.
+
 
 ROOT = Path(__file__).resolve().parents[1] / 'private/data'
 END = '2026-06-30'
@@ -211,20 +251,3 @@ def link(root, out, dates, expect, sources):
     h2apps=[a for a in apps if h2(dates[a[1]])]
     h2mapped=[a for a in union if h2(dates[a[1]])]
     print('H2 2025:',len(h2apps),len(h2mapped),len({a[4] for a in h2mapped}), 'metody:',Counter(a[-1] for a in union),flush=True)
-
-
-if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root',type=Path,default=ROOT)
-    parser.add_argument('--zip',type=Path,help='Optional second season archive.')
-    parser.add_argument('--out',type=Path,default=ROOT/'Proba')
-    parser.add_argument('--workers',type=int,default=3)
-    parser.add_argument('--manifest',type=Path,help='Odtwórz zakres źródeł z zapisanej listy ekstraktów.')
-    args=parser.parse_args()
-    args.out.mkdir(parents=True,exist_ok=True)
-    dates, expected = match_calendar(args.root, END)
-    if args.manifest:
-        sources = from_manifest(args.manifest)
-    else:
-        sources = scan(args.root,args.zip,args.out,args.workers,dates,expected)
-    link(args.root,args.out,dates,expected,sources)

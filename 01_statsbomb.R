@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Rscript --vanilla pobierz_statsbomb.R --help
+# Rscript --vanilla 01_statsbomb.R --help
 # Download the full account scope. The June 2026 cutoff applies to the linkage index.
 
 API_BASE <- 'https://data.statsbombservices.com/api/'
@@ -35,12 +35,7 @@ match_keys <- function(x) {
   if (any(x > .Machine$integer.max)) as.double(x) else as.integer(x)
 }
 
-script_dir <- function(args = commandArgs()) {
-  file <- sub('^--file=', '', grep('^--file=', args, value = TRUE)[1])
-  # Rscript on macOS can encode spaces as ~+~.
-  if (!file.exists(file)) file <- gsub('~+~', ' ', file, fixed = TRUE)
-  dirname(normalizePath(file, mustWork = TRUE))
-}
+
 
 load_packages <- function(output) {
   lib <- file.path(output, '.R-library', paste(R.version$major, R.version$minor, sep = '.'))
@@ -425,7 +420,7 @@ archive_seasons <- function(paths, output, keep_csv = FALSE) {
 
 main <- function(args = commandArgs(trailingOnly = TRUE)) {
   if ('--help' %in% args) {
-    cat('Rscript --vanilla pobierz_statsbomb.R [--tylko-indeks | --wznow | --lokalne-archiwum | --usun-kopie-po-weryfikacji] [katalog_wynikowy]\n',
+    cat('Rscript --vanilla 01_statsbomb.R [--tylko-indeks | --wznow | --lokalne-archiwum | --usun-kopie-po-weryfikacji] [katalog_wynikowy]\n',
         '--wznow: wykorzystaj zapisany katalog i pobierz tylko brakujące sezony.\n',
         '--lokalne-archiwum: sprawdź lokalne CSV i utwórz ZIP, zachowując CSV; bez logowania i sieci.\n',
         '--usun-kopie-po-weryfikacji: porównaj CSV z istniejącym ZIP bajt po bajcie i usuń zweryfikowane duplikaty.\n',
@@ -453,7 +448,22 @@ main <- function(args = commandArgs(trailingOnly = TRUE)) {
     .libPaths(c(lib, .libPaths()))
     suppressPackageStartupMessages(library(dplyr))
   } else load_packages(output)
-  exclusions <- readLines(file.path(script_dir(), 'statsbomb_excluded_columns.txt'), warn = FALSE)
+  exclusions <- c(
+    'milliseconds', 'StartOfPossession', 'TimeInPoss',
+    'TimeToPossEnd', 'pass.pass_cluster_id', 'pass.pass_cluster_label',
+    'pass.pass_cluster_probability', 'duel.hops_rating', 'duel.hops_raw_rating',
+    'duel.hops_opponent_rating', 'duel.hops_opponent_raw_rating', 'defensive_responsibility.probability_sum',
+    'obv_for_before', 'obv_for_after', 'obv_for_net',
+    'obv_against_before', 'obv_against_after', 'obv_against_net',
+    'shot_impact_height', 'player.name.GK', 'player.id.GK',
+    'location.x.GK', 'location.y.GK', 'DistToGoal',
+    'DistToKeeper', 'AngleToGoal', 'AngleToKeeper',
+    'AngleDeviation', 'avevelocity', 'DistSGK',
+    'density', 'density.incone', 'distance.ToD1',
+    'distance.ToD2', 'AttackersBehindBall', 'DefendersBehindBall',
+    'DefendersInCone', 'InCone.GK', 'DefArea',
+    'distance.ToD1.360', 'distance.ToD2.360'
+  )
   if (length(exclusions) != 41L || anyDuplicated(exclusions)) stop('Niepoprawna lista 41 pól.')
   if (!index_only && any(!nzchar(Sys.which(c('zip', 'unzip'))))) stop('Wymagane są zip i unzip.')
   if (local_only || cleanup) {

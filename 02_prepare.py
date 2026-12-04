@@ -1,15 +1,16 @@
 """Construct half-year player panels and the four enriched modelling datasets."""
+
 import argparse
-from pathlib import Path
 import os
-import subprocess
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
 
-CODE = Path(__file__).resolve().parent / 'code'
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'code'))
+
 KEY = ['tm_id', 't']
 FIELDS = [
     'contract_year_gap', 'contract_days_left', 'contract_day_precision',
@@ -25,16 +26,52 @@ def build_base(data):
     crosswalk = data/'Transfermarkt/indeks/slownik_klubow_sb_tm.csv'
     if not crosswalk.is_file():
         raise FileNotFoundError(f'Supply your dated club crosswalk as described in README.md: {crosswalk}')
+    from ea_ratings import link_ratings, write_rating_features
+    from event_features import write_event_features
+    from match_records import match_calendar, scan, link, END
+    from panel import (porownaj_kopie, prepare, sprawdz_zapis, podsumowanie, verify_archive,
+                       verify_coverage, write_counts, write_panel)
+    from tm_features import write_tm_features
+    from tm_scope import select_tm_records
+
     index = data/'StatsBomb/indeks'
-    commands = [
-        ('wybierz_transfermarkt.py', '--katalog', data/'Transfermarkt', '--katalog-sb', index/'ligi_sezony.csv',
-         '--mecze-sb', index/'kluby_mecze_do_2026-06-30.csv'),
-        ('indeks_dat_fifa_tm.py', '--root', data),
-        ('stan_proby_po_pobraniu.py', '--root', data),
-        ('przygotuj_modele.py', '--root', data),
-    ]
-    for script, *args in commands:
-        subprocess.run([sys.executable, CODE/script, *args], check=True)
+    calendar = index/'kluby_mecze_do_2026-06-30.csv'
+    tm, cohort, models = data/'Transfermarkt', data/'Proba/po_pobraniu', data/'Modele'
+    if (models/'zbiory').is_dir() and any((models/'zbiory').iterdir()):
+        raise FileExistsError(f'The base splits already exist in {models}. Use --stage enrich to reuse them.')
+    cohort.mkdir(parents=True, exist_ok=True)
+    models.mkdir(parents=True, exist_ok=True)
+    verify_archive(data/'StatsBomb')
+    select_tm_records(tm, index/'ligi_sezony.csv', calendar)
+    ratings = data/'Proba/fifa_tm.csv.gz'
+    link_ratings(data, ratings)
+
+    # Verify match coverage before constructing the common player–date population.
+    dates, expected = match_calendar(data, END)
+    sources = scan(data, None, cohort, 3, dates, expected)
+    link(data, cohort, dates, expected, sources)
+    verify_coverage(cohort, calendar)
+    panel = cohort/'panel_polroczny.csv.gz'
+    write_panel(cohort/'statsbomb_tm.csv.gz', tm/'do_2026-06-30/wyceny.csv.gz', ratings, panel)
+    counts = cohort/'liczebnosci_zbiorow.csv'
+    write_counts(panel, counts)
+    n = pd.read_csv(counts).query('zbior == "łącznie" and grupa == "łącznie"').obserwacje_zawodnik_polrocze.item()
+    if n == 0:
+        raise ValueError('The linked player panel is empty.')
+
+    features = models/'cechy'
+    porownaj_kopie(panel).to_csv(models/'bledy_modelu_bazowego.csv', index=False)
+    write_tm_features(data, cohort, features)
+    write_rating_features(data, cohort, features)
+    write_event_features(data, cohort, features)
+    with TemporaryDirectory(dir=models) as tmp:
+        prepared = Path(tmp)/'zbiory'
+        prepare(panel, features, prepared)
+        prepared.rename(models/'zbiory')
+    sizes = pd.read_csv(models/'zbiory/liczebnosci.csv')
+    assert len(sizes) == 24 and sizes.groupby('wariant').obserwacje.sum().eq(n).all()
+    sprawdz_zapis(models, n)
+    podsumowanie(models, cohort)
 
 
 def enrich(base, panel, daily_file, out):
@@ -95,8 +132,8 @@ if __name__ == '__main__':
                 parser.error(f'Supply the dated private register described in README.md: {path}')
         base = data/'Eksperyment_100/polrocze_urazy/zbiory'
         if not base.is_dir():
-            subprocess.run([sys.executable, CODE/'rozszerz_cechy_urazow.py', '--root', data,
-                            '--out', data/'Eksperyment_100'], check=True)
+            from injuries import publish
+            publish(data, data/'Eksperyment_100')
         if out.exists():
             parser.error(f'Choose a new output directory: {out}')
         out.parent.mkdir(parents=True, exist_ok=True)

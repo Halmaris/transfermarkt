@@ -1,12 +1,12 @@
 """Select dated Transfermarkt observations in the StatsBomb competition scope."""
-import argparse
+
 import csv
 import gzip
 import re
 import sqlite3
 import tempfile
-from datetime import date, timedelta
 from collections import Counter, defaultdict
+from datetime import date, timedelta
 from pathlib import Path
 
 # Map competition phases separately from relegation playoffs.
@@ -395,16 +395,9 @@ def create_outputs(root, catalogue, clubs, squads, db):
     print(dict(Counter(r[-1] for r in rows)))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--katalog', type=Path, default=BASE/'Transfermarkt')
-    parser.add_argument('--katalog-sb', type=Path,
-                        default=BASE/'StatsBomb'/'indeks'/'ligi_sezony.csv')
-    parser.add_argument('--mecze-sb', type=Path,
-                        default=BASE/'StatsBomb'/'indeks'/'kluby_mecze_do_2026-06-30.csv')
-    args = parser.parse_args()
-    root, raw = args.katalog, args.katalog/'raw'
-    catalogue,sb_teams = catalog(args.katalog_sb,args.mecze_sb)
+def select_tm_records(root, catalogue_file, matches_file):
+    raw = root/'raw'
+    catalogue,sb_teams = catalog(catalogue_file, matches_file)
     clubs,names,squads = competition_members(catalogue,raw)
     clubs,names,squads = match_clubs(root,sb_teams,clubs,names,squads)
     save_clubs(root,catalogue,clubs,names,squads)
@@ -418,7 +411,3 @@ def main():
         export(root/'indeks'/'absencje_pominiete.csv', ['filename','brak_daty_poczatku','start_po_granicy'],
                [(f,missing[f],later[f]) for f in sorted(set(missing)|set(later))])
     print(f'Zapisano zbiór i raport pokrycia w {root}')
-
-
-if __name__ == '__main__':
-    main()

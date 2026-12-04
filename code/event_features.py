@@ -1,5 +1,5 @@
 """Aggregate StatsBomb events into player windows and match sequences."""
-import argparse
+
 import bisect
 import csv
 import time
@@ -12,8 +12,8 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.csv as pacsv
-from pamiec_zdarzen_sb import lock_season
 
+from match_records import lock_season
 
 ROOT = Path(__file__).resolve().parents[1] / 'private/data'
 VERSION = 'v4'
@@ -549,20 +549,13 @@ def write_dict(path, values):
     frame.to_csv(path,index=False)
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root',type=Path,default=ROOT)
-    parser.add_argument('--proba',type=Path,help='Katalog panelu, występów i manifestu z tego samego przebiegu.')
-    parser.add_argument('--out',type=Path,help='Katalog docelowy Parquetów, słowników i cache meczowego.')
-    args=parser.parse_args()
-    proba=args.proba or args.root/'Proba/po_pobraniu'
-    out=args.out or args.root/'Modele/cechy'
+def write_event_features(root, proba, out):
     out.mkdir(parents=True,exist_ok=True)
     pa.set_cpu_count(1)
     before=time.monotonic()
     manifest=pd.read_csv(proba/'statsbomb_manifest_zrodel.csv')
-    games,durations=match_features(args.root,proba,out,manifest)
-    agg,sequence,docs,seqdocs=half_tables(games,proba,args.root,durations)
+    games,durations=match_features(root,proba,out,manifest)
+    agg,sequence,docs,seqdocs=half_tables(games,proba,root,durations)
     for frame,path,dictionary,file in [(agg,'statsbomb.parquet',docs,'sb_slownik.csv'),
                                         (sequence,'mecze_statsbomb.parquet',seqdocs,'mecze_sb_slownik.csv')]:
         predictors=list(dictionary)
@@ -574,7 +567,3 @@ def main():
     print(f'{len(agg)} obserwacji, {len(sequence)} meczów piłkarzy. '
           f'{len(docs)} predyktorów 180-dniowych, {len(seqdocs)} pól meczowych, '
           f'{time.monotonic()-before:.0f} s.',flush=True)
-
-
-if __name__=='__main__':
-    main()

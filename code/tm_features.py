@@ -1,15 +1,13 @@
 """Construct Transfermarkt predictors using records available at the forecast origin."""
 
-import argparse
+import re
 from bisect import bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
 from math import log
 from pathlib import Path
-import re
 
 import pandas as pd
-
 
 ROOT = Path(__file__).resolve().parents[1] / 'private/data'
 # Exclude illness, rest and nonspecific fitness reports from injury counts.
@@ -372,14 +370,8 @@ def build(root, proba):
     return df
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--root', type=Path, default=ROOT)
-    p.add_argument('--proba', type=Path)
-    p.add_argument('--out', type=Path)
-    args = p.parse_args()
-    out = args.out or args.root / 'Modele/cechy'
-    df = build(args.root, args.proba or args.root / 'Proba/po_pobraniu')
+def write_tm_features(root, proba, out):
+    df = build(root, proba)
     out.mkdir(parents=True, exist_ok=True)
     df.to_parquet(out / 'tm.parquet.part', index=False)
     dictionary = pd.DataFrame.from_dict(META, orient='index').rename_axis('field').reset_index()
@@ -387,7 +379,3 @@ def main():
     (out / 'tm.parquet.part').replace(out / 'tm.parquet')
     (out / 'tm_slownik.csv.part').replace(out / 'tm_slownik.csv')
     print(f'Transfermarkt: {len(df)} obserwacji, {len(META)} cech, {out}')
-
-
-if __name__ == '__main__':
-    main()

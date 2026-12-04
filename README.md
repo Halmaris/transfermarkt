@@ -12,18 +12,18 @@ From the repository root run:
 Rscript --vanilla 04_tables_figures.R
 ~~~
 
-This builds the selected-model table, pooled gain table and five figures in `results/reproduced/`. It reads the published aggregate CSVs from `results/published.zip` and checks that MAE stratified by endpoint quotation reconstructs the published pooled MAE in each role. The four manuscript figures show the source contrasts, horizon comparison, feature importance and learning curves. The fifth displays gain by date and endpoint status. The ZIP contains ordinary CSV files and can also be read directly in R or Python.
+This builds the selected-model table, pooled gain table and five figures in `results/reproduced/`. It reads the published aggregate CSVs from `results/published.zip` and checks that MAE stratified by endpoint quotation reconstructs the published pooled MAE in each role. The four manuscript figures show the source contrasts, horizon comparison, feature importance and learning curves. The fifth displays gain by date and endpoint status. The ZIP contains ordinary CSV files and can also be read directly in R or Python. To redraw the two methods diagrams (study design and preprocessing), run `python 04_study_diagrams.py`. It writes PDFs to `results/diagrams/` and requires Matplotlib and LaTeX.
 
 ## Run from the data
 
 | Order | Command from the project root | Inputs and output |
 |---|---|---|
-| 1 | `python 01_download.py` | Downloads the provider archives to `private/data/`. Use `--source statsbomb`, `tm` or `ea` for one provider. StatsBomb prompts for credentials in the terminal. |
+| 1 | `python 01_download.py` | Downloads the provider archives to `private/data/`. Use `--source statsbomb`, `tm` or `ea` for one provider. The [StatsBomb R script](01_statsbomb.R) prompts for credentials in the terminal. |
 | 2 | `python 02_prepare.py` | Links player identities, constructs chronological splits, adds the dated research registers described below, and writes the four six-month matrix sets to `private/prepared/`. Use `--stage base` for the linked provider panel or `--stage enrich` to start with existing injury-enriched splits. |
 | 3 | `python 03_fit.py` | Fits the six-month candidates with 100 Optuna trials per configuration, seed 42, by role and source. Writes estimates to `private/refit/` and the five primary aggregate tables to `results/refit/`. Set `--workers` to control parallel fits (default 8). |
 | 4 | `Rscript --vanilla 04_tables_figures.R results/refit` | Renders the tables and source-comparison plots from this refit in `results/refit/figures_tables/`. |
 
-Step 3 compares 88 original model configurations (GAM, CatBoost, random forest, scalar MLP and applicable GRU variants, with full and LASSO-screened inputs) and 24 distributional networks that can forecast zero change. It selects among 112 candidates using validation predictions, then scores the eight winners and persistence on the two test origins. The 440-configuration register in the archived study also includes other horizons and feature experiments. The code called by the four scripts lives in `code/`.
+Step 3 compares 88 original model configurations (GAM, CatBoost, random forest, scalar MLP and applicable GRU variants, with full and LASSO-screened inputs) and 24 distributional networks that can forecast zero change. It selects among 112 candidates using validation predictions, then scores the eight winners and persistence on the two test origins. The 440-configuration register in the archived study also includes other horizons and feature experiments. For model specifications, see [GAM, CatBoost and random forest](code/tabular_models.py), [MLP and GRU encoders](code/networks.py), [networks with a zero outcome](code/mixtures.py) and [LASSO screening](code/model_inputs.py). [Evaluation](code/evaluation.py) contains validation selection, paired player bootstraps and transfer comparisons. [Interpretation](code/interpretation.py) contains permutation importance and SHAP.
 
 **Requirements.** Python 3.12 with `python -m pip install -r requirements.txt`. On macOS/Linux the acquisition script uses R and the StatsBombR revision specified in its source. For figures install R packages `dplyr`, `tidyr`, `ggplot2`, `scales`, `patchwork`, `ggrepel` and `tikzDevice`, and make `pdflatex` available on PATH. Use a TeX distribution with TikZ.
 
@@ -40,12 +40,16 @@ The three provider datasets, player-ID crosswalks, linked player records and ind
 
 ## Reuse the saved study fits
 
-For the author's complete private copy, the following commands reuse stored individual predictions. The first two reproduce the main comparison. The last regenerates the full numerical manuscript, including individual transfer plots, SHAP and appendix tables, from the saved study registers and fits.
+For the author's complete private copy, the following commands reuse stored individual predictions. The first two reproduce the main comparison. Step 05 regenerates the full numerical manuscript, including individual transfer plots, SHAP and appendix tables, from the saved study registers and fits.
 
 ~~~sh
 python 03_fit.py --score-only --run private/data
 Rscript --vanilla 04_tables_figures.R results/refit
-python code/render_results.py --root private/data --out results/manuscript
+python 05_manuscript.py --root private/data --out results/manuscript
 ~~~
+
+To verify every archived fit summary and compare exhibits with an existing output directory, run step 05 with `--check`. The check compares CSV and LaTeX files byte for byte. If PDF metadata differ, Poppler compares the text layout and rendered pages.
+
+To recompute supporting analyses before rendering, add `--refresh explanations`, `--refresh threshold` or `--refresh ensembles` to step 05. These options write to the supplied private study directory. The default reads saved estimates.
 
 To refit on the exact archived matrices, run step 3 with `--inputs private/data/Eksperyment_tm_kadra365_100/dane/polrocze_urazy/zbiory`. Use a fresh `--run` directory for changed data. The manuscript source and compiled PDF are local to the author's copy. The public files are listed by `git ls-files`.

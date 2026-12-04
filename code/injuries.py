@@ -1,19 +1,18 @@
 """Reconcile dated injury evidence and count past valuation changes."""
 
-import argparse
+import json
+import re
 from bisect import bisect_right
 from datetime import date, timedelta
-import json
 from pathlib import Path
-import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 
-from cechy_tm_modelu import ROOT, TRAUMA, injuries
-from zbiory_modeli import KEY, ROLES, SPLITS, VARIANTS, write_csv
+from panel import KEY, ROLES, SPLITS, VARIANTS, write_csv
+from tm_features import TRAUMA, injuries
 
 ONSET = ['tm_urazy_365', 'tm_dni_od_urazu']
 EXTRA = ['tm_doniesienia_bez_daty_urazu_365', 'tm_dni_od_doniesienia_bez_daty_urazu']
@@ -402,15 +401,3 @@ def validate(root, out):
             )
     pd.DataFrame(report).to_csv(audit_folder / 'kontrola_macierzy_i_wklad_pilota.csv', index=False)
     print(pd.DataFrame(report).to_string(index=False), flush=True)
-
-
-if __name__ == '__main__':
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--root', type=Path, default=ROOT)
-    p.add_argument('--out', type=Path)
-    p.add_argument('--sprawdz', action='store_true', help='Sprawdź kompletne, wcześniej zapisane macierze.')
-    args = p.parse_args()
-    out = args.out or args.root / 'Eksperyment_100'
-    if not args.sprawdz:
-        publish(args.root, out)
-    validate(args.root, out)
