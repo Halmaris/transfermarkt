@@ -20,7 +20,7 @@ from matplotlib.patches import FancyBboxPatch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'code'))
 
-from evaluation import CASE, DRAWS, KEY, METRICS, NEW, OLD, ROLES, SOURCES, analyse, intervals, read_json
+from evaluation import CASE, DRAWS, KEY, METRICS, NEW, OLD, ROLES, SEED, SOURCES, analyse, intervals, read_json
 from interpretation import GROUPS, IMPORTANCE_REPEATS, family
 
 # Render audited R/ggplot2 data through tikzDevice and pdfLaTeX.
@@ -91,20 +91,22 @@ def architecture(vector):
 
 
 def literature(row):
-    # Pool squared within-band RMSEs; the published strata sum to 3,378 although the caption says 3,317.
-    # Report the directly published upper-band result rather than guessing a corrected denominator.
-    data=[
-        ('muller2017','TM, WhoScored, web attention','Fee; rolling fits','3.36','6.00','---','---'),
-        ('aydemir2022','TM, Wyscout, Google Trends','Fee; highest fee band','---','8.65','---','---'),
-        ('wang2026','TM, Opta, StatsBomb','TM level; later season','---','2.94','0.949',r'8.73\%'),
-        ('alasadi2022','FIFA game data','Game value; random forest','---','---','0.950','---'),
-        ('fotache2026','TM, FBref','Square-root TM level','---','---','0.733','---'),
-        ('yang2024','TM, price index','Log real fee; pre-pandemic test','---','---','0.670','---'),
-        ('regalado2026','TM history','Log change; next revision','---','---','0.205','---')]
-    rows=[row(r'\citet{'+k+'}',src,target,*scores) for k,src,target,*scores in data]
-    return '\n'.join([r'\begin{tabularx}{\linewidth}{@{}lXXrrrr@{}}',r'\toprule',
-        row('Study','Sources','Target / test','MAE','RMSE',r'$R^2$','MAPE'),r'\midrule',*rows,r'\bottomrule',r'\end{tabularx}',
-        r'\par\smallskip\raggedright\scriptsize Aydemir et al. report the stacked model for 317 transfers above EUR 8.5 million (Table 3). On their native scales, Fotache et al. report RMSE 0.9636 in square-root EUR millions, Yang et al. report RMSE 0.86 in log real fees without contract duration (Appendix Table 3), and Regalado reports MAE 0.1970 in log changes (software benchmark). A dash denotes an unavailable or incommensurate entry.'])+'\n'
+    # N refers to the test sample only when explicitly marked. Scale follows the original target.
+    studies = [
+        ('muller2017', 'TM, WhoScored, web attention', '845 fees, test', 'Fee, EUR m', '3.36', '6.00', '---', '---'),
+        ('alasadi2022', 'FIFA', '17,980 players', 'Game value', '---', '1.64', '0.950', '---'),
+        ('aydemir2022', 'TM, Wyscout, Google Trends', '317 fees, test', 'Upper fee band, EUR m', '---', '8.65', '---', '---'),
+        ('poli2022', 'CIES transfer records', '409 fees per test fold', 'Log fee', '---', '---', r'$0.828$--$0.875^{a}$', '---'),
+        ('yang2024', 'TM, price index', '4,149 pre-pandemic fees', 'Log real fee', '---', '0.86', '0.670', '---'),
+        ('baouan2025', 'TM, Wyscout', '1,227--4,112 players per role', 'Future log TM level', '---', '---', r'$0.528$--$0.615^{b}$', '---'),
+        ('vanarem2025', 'SciSports', '413,177 player--dates', 'Annual value change, EUR m', r'$\approx 0.44$', r'$\approx 1.7$', '---', '---'),
+        ('fotache2026', 'TM, FBref', '14,211 player--seasons', r'TM level, $\sqrt{\text{EUR m}}$', '---', '0.9636', '0.733', '---'),
+        ('li2026', 'TM, FIFA, FBref', '831 transfers', 'Log fee in GBP', '---', '0.717', '0.695', '---'),
+        ('wang2026', 'TM, Opta, StatsBomb', '3,709 records, test', 'Future TM level, EUR m', '1.67', '2.94', '0.949', '8.73')]
+    rows = [row(r'\citet{' + key + r'} (\citeyear{' + key + '})', *cells) for key, *cells in studies]
+    return '\n'.join([r'\setlength{\tabcolsep}{2pt}', r'\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.20cm}>{\raggedright\arraybackslash}p{1.94cm}>{\raggedright\arraybackslash}p{2.43cm}>{\raggedright\arraybackslash}Xrrrr@{}}', r'\toprule',
+        row('Study', 'Sources', 'Sample', 'Target / scale', 'MAE', 'RMSE', r'$R^2$', 'MAPE'), r'\midrule', *rows, r'\bottomrule', r'\end{tabularx}',
+        r'\par\smallskip\raggedright\scriptsize EUR m = millions of euros. GBP = pounds sterling. A dash denotes an unlisted score. $^{a}$Adjusted $R^2$ across five test folds. $^{b}$Random forest across eight roles in the authors\textquotesingle{} open manuscript, Table~2. Approximate errors are read from van Arem et al., Figure~8. The separate software benchmark of \citet{regalado2026} uses 476,306 eligible valuation pairs (test log-change MAE 0.1970, $R^2=0.205$).']) + '\n'
 
 
 def extended(root,fees,shortlist,n,row,table,vector,labels,models,validation_by_model):
@@ -226,16 +228,24 @@ def extended(root,fees,shortlist,n,row,table,vector,labels,models,validation_by_
     n['FeeTies']=str(((fees.tm_eur_t-fees.fee_eur).abs()-(fees.forecast-fees.fee_eur).abs()).round(2).eq(0).sum())
     n['FeeWorse']=str(len(fees)-n['FeeWins']-int(n['FeeTies']))
     assert ex.tm_pre_eur.eq(ex.tm_eur_t).all()
-    country={'Türkiye':'TUR','Ecuador':'ECU','Spain':'ESP','France':'FRA','Denmark':'DEN','Netherlands':'NED',"Cote d'Ivoire":'CIV','Poland':'POL','Austria':'AUT','Guinea-Bissau':'GNB'}
+    country={'Türkiye':'TUR','Ecuador':'ECU','Spain':'ESP','France':'FRA','Denmark':'DNK','Netherlands':'NLD',"Cote d'Ivoire":'CIV','Poland':'POL','Austria':'AUT','Guinea-Bissau':'GNB'}
     clubs={'RSC Anderlecht':'Anderlecht','LOSC Lille':'Lille','FC Copenhagen':'Copenhagen','Stade Rennais':'Rennes','Fenerbahce':'Fenerbahçe'}
     rows=[]
+    club_countries = {
+        'Benfica':'PRT', 'Fenerbahçe':'TUR', 'Anderlecht':'BEL', 'Sunderland':'GBR',
+        'Real Madrid':'ESP', 'Lille':'FRA', 'Paris SG':'FRA', 'SC Braga':'PRT',
+        'Al-Ittihad':'SAU', 'Copenhagen':'DNK', 'FC Porto':'PRT', 'Ajax':'NLD',
+        'Chelsea':'GBR', 'Union SG':'BEL', 'Monaco':'MCO', 'Galatasaray':'TUR', 'Rennes':'FRA'}
+    def club_label(name):
+        club = clubs.get(name, name)
+        return club + ' (' + club_countries[club] + ')'
     for i,d in enumerate(ex.itertuples(),1):
         prices=[f'{v/1e6:.2f}' for v in (d.tm_eur_t,d.forecast,d.fee_eur,d.tm_eur_h)]
         errors=[abs(v-d.fee_eur) for v in (d.tm_eur_t,d.forecast)]
         if np.round(errors[0]-errors[1],2)!=0:
             j=int(np.argmin(errors));prices[j]=r'\textbf{'+prices[j]+'}'
-        rows.append(row(i,d.short+' ('+country[d.tm_kraj_urodzenia]+')',d.age,clubs.get(d.from_team_name,d.from_team_name),clubs.get(d.to_team_name,d.to_team_name),*prices))
-    out['fees.tex']=table('rlrllrrrr',['ID','Player (birth)','Age','From','To','Start','Model','Fee','End'],rows)
+        rows.append(row(i,d.short+' ('+country[d.tm_kraj_urodzenia]+')',d.age,club_label(d.from_team_name),club_label(d.to_team_name),*prices))
+    out['fees.tex']=table('rlrllrrrr',['No.','Player (birth)','Age','From','To','Start','Model','Fee','End'],rows)
     disp=ex[['tm_id','t','short','tm_kraj_urodzenia','age','fee_source','deal_source']].copy()
     disp['number']=range(1,len(disp)+1)
     out['case-sources.csv']=disp.to_csv(index=False)
@@ -453,7 +463,34 @@ def build(root, full):
             n[key+tag]=pd.Timestamp(date).strftime('%B %Y')
     n['LastEndpoint']=pd.Timestamp(c[CASE,'pole']['testowy'].h.max()).strftime('%B %Y')
     from evaluation import comparison
-    catalog, primary, ci, entries, dated_entries = comparison(root, c)
+    value_rows = []
+    catalog, primary, ci, entries, dated_entries = comparison(root, c, value_rows)
+    # Keep individual losses in memory; only six aggregate rows are published.
+    script = Path(__file__).resolve().with_name('04_tables_figures.R')
+    result = subprocess.run(['Rscript', '--vanilla', str(script), '--value-sensitivity', str(DRAWS), str(SEED)],
+                            input=pd.concat(value_rows).to_csv(index=False), text=True, capture_output=True, check=True)
+    value_groups = pd.read_csv(io.StringIO(result.stdout)).set_index(['role','band'])
+    out['value-sensitivity.csv'] = result.stdout
+    value_table = []
+    for role in ROLES:
+        group = value_groups.loc[role]
+        total, low, high = (group.loc[b] for b in ('all','below','above'))
+        assert low.n + high.n == total.n
+        for source, metric in [('tm_fifa','base_mae'), ('tm_fifa_statsbomb','full_mae')]:
+            saved = primary.loc[primary.role.eq(role) & primary.source.eq(source)].iloc[0]
+            np.testing.assert_allclose([total.n, total[metric]], [saved.n, saved.mae_eur])
+            np.testing.assert_allclose(low.n*low[metric] + high.n*high[metric], total.n*total[metric])
+        for band, value in [('All',total),(r'$\leq '+f'{low.cutoff/1e6:g}$',low),(r'$> '+f'{high.cutoff/1e6:g}$',high)]:
+            errors = [value.base_mae, value.full_mae]
+            amounts = [r'\textbf{'+f'{e/1e6:.3f}'+'}' if e==min(errors) else f'{e/1e6:.3f}' for e in errors]
+            interval = f'{value.gain_pct:.2f} [{value.lower:.2f}, {value.upper:.2f}]'
+            value_table.append(row(ROLE[role] if band=='All' else '', band, f'{value.n:,.0f}', f'{value.players:,.0f}', *amounts, interval))
+        if role==ROLES[0]: value_table.append(r'\addlinespace')
+    out['value-sensitivity.tex'] = table('llrrrrr',['Role','Start (EUR m)','$n$','Players',r'TM + EA $\downarrow$',r'+ SB $\downarrow$',r'Gain (\%) $\uparrow$ [CI]'],value_table)
+    high = value_groups.loc['bramka','above']
+    n.update(GKHighRows=int(high.n), GKHighPlayers=int(high.players),
+             OutValueLOOLow=f"{value_groups.loc[('pole','all'),'loo_min']:.2f}",
+             OutValueLOOHigh=f"{value_groups.loc[('pole','all'),'loo_max']:.2f}")
     out['source-by-entry.csv'] = entries.to_csv(index=False)
     n.update(entry_quantities(entries))
     ea=primary.query("role=='pole' and source=='tm_fifa'").iloc[0]
@@ -475,14 +512,14 @@ def build(root, full):
     for role in ROLES:
         part=primary.loc[primary.role.eq(role)]
         minima=part[METRICS[:3]].min().to_numpy()
-        lines.append(r'\multicolumn{6}{@{}l}{\itshape '+ROLE[role]+r'} \\')
+        lines.append(r'\multicolumn{5}{@{}l}{\itshape '+ROLE[role]+r'} \\')
         for z in part.itertuples():
             model=names[z.model]+(' (L)' if z.mask=='lasso' else ' (F)') if z.source!='persistence' else '---'
             values=(z.mae_eur,z.rmse_eur,z.mape_proc)
             cells=(f'{values[0]/1e6:.3f}',f'{values[1]/1e6:.3f}',f'{values[2]:.2f}')
-            lines.append(row(LABELS[z.source],model,f'{z.val:.5f}',*[r'\textbf{'+a+'}' if x==mn else a for a,x,mn in zip(cells,values,minima)]))
+            lines.append(row(LABELS[z.source],model,*[r'\textbf{'+a+'}' if x==mn else a for a,x,mn in zip(cells,values,minima)]))
         lines.append(r'\addlinespace')
-    out['scores.tex']=table('llrrrr',['Inputs','Selected model',r'Val. log MAE $\downarrow$',r'MAE $\downarrow$',r'RMSE $\downarrow$',r'MAPE $\downarrow$'],lines[:-1])
+    out['scores.tex']=table('llrrr',['Inputs','Selected model',r'MAE $\downarrow$',r'RMSE $\downarrow$',r'MAPE $\downarrow$'],lines[:-1])
     # Select each family's regime by validation loss among all-source fits.
     family = seen.query('badanie==@CASE and wariant=="tm_fifa_statsbomb"').copy()
     family['priority']=family.wejscie.ne('pelne').astype(int)
@@ -564,7 +601,7 @@ def build(root, full):
     dated_heads, direction_tables = direction_exhibits(root,c,select,n,row,table,LABELS)
     out.update(direction_tables)
     from evaluation import dated_exhibits
-    out.update(dated_exhibits(dated_entries,dated_heads,fees,n,row,table))
+    out.update(dated_exhibits(root,dated_entries,dated_heads,fees,n,row,table))
     from network_comparisons import recurrent_exhibits
     out.update(recurrent_exhibits(root,n,row,table,LABELS))
     from ensembles import exhibits as ensemble_exhibits

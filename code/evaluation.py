@@ -206,7 +206,7 @@ def fee_influence(fees):
     return pd.DataFrame(summaries), deals[keys + ['gain_eur', 'after_deletion_pooled_eur', 'after_deletion_in_stratum_eur']]
 
 
-def dated_exhibits(entries, heads, fees, numbers, row, table):
+def dated_exhibits(root, entries, heads, fees, numbers, row, table):
     """Build one appendix table and machine-readable results in unrounded euros."""
     summary, deletions = fee_influence(fees)
     pooled = summary.loc[summary.origin.eq('pooled')].iloc[0]
@@ -233,10 +233,12 @@ def dated_exhibits(entries, heads, fees, numbers, row, table):
                 mae = [r'\textbf{'+amount(v)+'}' if v < max(pair) else amount(v) for v in pair]
                 lines.append(row(*cells, f'{z.n:,}', *mae, interval))
         return lines
+    births = pd.read_csv(root/'Transfermarkt/raw/dcaribou/players.csv.gz', usecols=['player_id','country_of_birth']).set_index('player_id', verify_integrity=True)
+    birth_codes = {'Germany':'DEU', 'France':'FRA', 'Italy':'ITA'}
     fee_rows = []
     for z in pd.concat([summary.loc[summary.role.eq(role)] for role in (*ROLES, 'all')]).itertuples():
         fee_rows.append(row(names[z.role], origin_label(z.origin), f'{z.wins}/{z.ties}/{z.losses}', amount(z.mean_gain_eur),
-                            amount(z.median_non_ties_eur), amount(z.after_omission_eur), z.omitted_player))
+                            amount(z.median_non_ties_eur), amount(z.after_omission_eur), z.omitted_player + ' (' + birth_codes[births.at[z.omitted_tm_id, 'country_of_birth']] + ')'))
     return {'source-entry-by-origin.csv': entries.to_csv(index=False), 'head-by-origin.csv': heads.to_csv(index=False),
             'fee-influence-by-origin.csv': summary.to_csv(index=False), 'fee-single-deletions.csv': deletions.to_csv(index=False),
             'dated-entries.tex': table('lllrrrr', ['Role','Origin','TM entry','$n$','TM + EA','Full','Gain [95\\% CI]'],
@@ -337,7 +339,7 @@ def candidates(root):
     return data
 
 
-def comparison(root, cohorts):
+def comparison(root, cohorts, value_rows=None):
     from mixtures import TABULAR_STUDY, RECURRENT_STUDY
     from network_comparisons import load_fit
     all_models = candidates(root)
@@ -376,6 +378,12 @@ def comparison(root, cohorts):
         assert entry.isin([0,1]).all()
         np.testing.assert_array_equal(test.loc[entry.eq(0),'tm_eur_h'],test.loc[entry.eq(0),'tm_eur_t'])
         gain = errors['tm_fifa']-errors['tm_fifa_statsbomb']
+        if value_rows is not None:
+            # The price threshold uses only initial quotations from the training split.
+            cutoff = cohorts[CASE,role]['uczacy'].tm_eur_t.quantile(.99)
+            value_rows.append(pd.DataFrame(dict(role=role, cutoff=cutoff, value=test.tm_eur_t,
+                                                base_error=errors['tm_fifa'], full_error=errors['tm_fifa_statsbomb']),
+                                           index=test.index).reset_index())
         dated.extend(by_origin(test,role,errors['tm_fifa'],errors['tm_fifa_statsbomb'],split_entries=True))
         for flag,group in [(1,'new_entry'),(0,'carried')]:
             keep=entry.eq(flag).to_numpy()

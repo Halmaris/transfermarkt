@@ -173,6 +173,16 @@ reproduce_comparison <- function(args) {
               isTRUE(all.equal(reference, totals$mae_eur, tolerance = 1e-9)))
   }
   write.csv(comparison, file.path(plot_dir, 'source_gain.csv'), row.names = FALSE)
+  value_path <- file.path(if (length(args)) args[1] else folder, 'value-sensitivity.csv')
+  if (file.exists(value_path)) {
+    value_groups <- read.csv(value_path)
+    totals <- value_groups %>% filter(band == 'all') %>% arrange(role)
+    pooled <- comparison %>% arrange(role)
+    stopifnot(nrow(value_groups) == 6L, identical(totals$role, pooled$role),
+              all(totals$n == pooled$observations),
+              isTRUE(all.equal(totals$gain_pct, pooled$gain_pct, tolerance = 1e-9)))
+    write.csv(value_groups, file.path(plot_dir, 'value-sensitivity.csv'), row.names = FALSE)
+  }
   print(comparison)
 
   # A positive gain is a reduction in MAE relative to TM plus EA.
@@ -204,7 +214,38 @@ reproduce_comparison <- function(args) {
   message('Tables and figures written to ', plot_dir)
 }
 
+# Paired percentage gains, resampling entire players across both test dates.
+value_sensitivity <- function(df, draws, seed) {
+  summarise_band <- function(part) {
+    players <- part %>% group_by(tm_id) %>%
+      summarise(base = sum(base_error), gain = sum(base_error - full_error), .groups = 'drop')
+    base_total <- sum(players$base)
+    gain_total <- sum(players$gain)
+    delete_one <- 100 * (gain_total - players$gain) / (base_total - players$base)
+    set.seed(seed)
+    boot <- replicate(draws, {
+      i <- sample.int(nrow(players), replace = TRUE)
+      100 * sum(players$gain[i]) / sum(players$base[i])
+    })
+    tibble(n = nrow(part), players = nrow(players), base_mae = mean(part$base_error),
+           full_mae = mean(part$full_error), gain_pct = 100 * gain_total / base_total,
+           lower = unname(quantile(boot, .025)), upper = unname(quantile(boot, .975)),
+           loo_min = min(delete_one), loo_max = max(delete_one))
+  }
+  stopifnot(!anyNA(df), !anyDuplicated(df[c('role', 'tm_id', 't')]))
+  df %>% group_by(role, cutoff) %>% group_modify(function(part, key) {
+    below <- part$value <= key$cutoff
+    bind_rows(all = summarise_band(part), below = summarise_band(part[below, ]),
+              above = summarise_band(part[!below, ]), .id = 'band')
+  }) %>% ungroup()
+}
+
 args <- commandArgs(trailingOnly = TRUE)
+if (length(args) == 3L && args[1] == '--value-sensitivity') {
+  gains <- value_sensitivity(read.csv(file('stdin')), as.integer(args[2]), as.integer(args[3]))
+  write.csv(gains, stdout(), row.names = FALSE)
+  quit(save = 'no')
+}
 if (length(args) == 2L && args[1] == '--manuscript-plots') {
   draw_manuscript_figures(args[2])
 } else {

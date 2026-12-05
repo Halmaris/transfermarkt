@@ -12,7 +12,7 @@ From the repository root run:
 Rscript --vanilla 04_tables_figures.R
 ~~~
 
-This builds the selected-model table, pooled gain table and five figures in `results/reproduced/`. It reads the published aggregate CSVs from `results/published.zip` and checks that MAE stratified by endpoint quotation reconstructs the published pooled MAE in each role. The four manuscript figures show the source contrasts, horizon comparison, feature importance and learning curves. The fifth displays gain by date and endpoint status. The ZIP contains ordinary CSV files and can also be read directly in R or Python. To redraw the two methods diagrams (study design and preprocessing), run `python 04_study_diagrams.py`. It writes PDFs to `results/diagrams/` and requires Matplotlib and LaTeX.
+This builds the selected-model table, pooled gain table and five figures in `results/reproduced/`. It reads the published aggregate CSVs from `results/published.zip` and checks that MAE stratified by endpoint quotation reconstructs the published pooled MAE in each role. The four manuscript figures show the source contrasts, horizon comparison, feature importance and learning curves. The fifth displays gain by date and endpoint status. The file `value-sensitivity.csv` reports the full test and the two starting-valuation bands by role, including paired player-bootstrap intervals and single-player deletion ranges. Step 05 recomputes it from the frozen forecasts and role-specific training thresholds. The ZIP contains ordinary CSV files and can also be read directly in R or Python. To redraw the two methods diagrams (study design and preprocessing), run `python 04_study_diagrams.py`. It writes PDFs to `results/diagrams/` and requires Matplotlib and LaTeX.
 
 ## Run from the data
 
