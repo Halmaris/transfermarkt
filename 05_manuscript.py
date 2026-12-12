@@ -409,7 +409,7 @@ def robustness(root, out, n):
     here = Path(__file__).resolve().parent
     script = runpy.run_path(str(here/'03_robustness.py'))
     frames = script['diagnostics'](root.resolve())
-    for name in ['rolling-scores', 'seed-scores', 'seed-replay']:
+    for name in ['rolling-scores', 'seed-scores', 'seed-replay', 'test-bounds', 'test-contrasts']:
         path = here/'results/robustness'/(name+'.csv')
         if path.is_file():
             frames[name] = pd.read_csv(path, float_precision='round_trip')
@@ -431,6 +431,30 @@ def robustness(root, out, n):
     assert replay.seed.eq(42).all() and len(replay) == 8
     np.testing.assert_allclose(replay.archived_mae, prob.mae_eur, rtol=1e-10)
     n['ReplayDelta'] = f'{(replay.mae_eur - replay.archived_mae).abs().max():,.0f}'
+    # Paired primary-test comparisons use identical weights and the same players.
+    bounds = frames['test-bounds'].set_index(keys + ['setting'])
+    paired = frames['test-contrasts'].set_index(['role', 'setting', 'origin'])
+    assert bounds.index.is_unique and paired.index.is_unique
+    assert len(bounds) == 16 and len(paired) == 12 and bounds.seed.eq(SEED).all()
+    refit = bounds.xs('refit', level='setting').loc[prob.index]
+    limited = bounds.xs('bounded', level='setting').loc[prob.index]
+    for frame in (refit, limited):
+        assert (frame.n == prob.n).all() and (frame.model == prob.model).all()
+        np.testing.assert_allclose(frame.max_share, frame.max_abs_error/(frame.mae_eur*frame.n))
+    n['BoundDelta'] = f'{(limited.mae_eur-refit.mae_eur).abs().max():,.0f}'
+    n['TestMaxShare'] = f'{100*refit.max_share.max():.2f}'
+    for (role, setting), group in paired.groupby(level=['role','setting']):
+        pooled = paired.loc[role, setting, 'pooled']
+        dated = group.drop(index='pooled', level='origin')
+        assert len(dated) == 2 and dated.n.sum() == pooled.n
+        for source, metric in [('tm_fifa','base_mae'), ('tm_fifa_statsbomb','full_mae')]:
+            row_data = bounds.loc[role, source, setting]
+            assert row_data.n == pooled.n and row_data.players == pooled.players
+            np.testing.assert_allclose([pooled[metric], np.average(dated[metric],weights=dated.n)], row_data.mae_eur)
+        np.testing.assert_allclose(group.gain_pct, 100*(1-group.full_mae/group.base_mae))
+        prefix = ('Out' if role == 'pole' else 'GK') + ('Refit' if setting == 'refit' else 'Bound')
+        for name, column in [('Gain','gain_pct'), ('Low','lower'), ('High','upper')]:
+            n[prefix+name] = f'{pooled[column]:.2f}'
     n['SeedCount'] = seeds.seed.nunique()
     roll = frames['rolling-scores']
     assert not roll.duplicated(keys+['model','origin']).any() and len(roll) == 96

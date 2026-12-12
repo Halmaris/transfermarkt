@@ -8,8 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'code'))
 from mixtures import RECURRENT_STUDY, TABULAR_STUDY, fit
-from evaluation import CASE, KEY, METRICS, NEW, ROLES, SOURCES, candidates, losses, read_json, scores
-from interpretation import setup
+from evaluation import CASE, DRAWS, KEY, METRICS, NEW, ROLES, SEED, SOURCES, candidates, losses, read_json, scores
+from interpretation import med, setup
 from model_inputs import wczytaj_zbior
 from networks import _tabela, dopasuj
 from network_comparisons import check_medians
@@ -41,9 +41,7 @@ def metrics(test, pred):
     return dict(zip(METRICS, scores(losses(test, pred))))
 
 
-def repeat_fit(job):
-    # Keep the mask and tuning result fixed. Change only the PyTorch seed.
-    root, z, seeds, out = job
+def inputs(root, z):
     torch.set_num_threads(1)
     path = location(root, z)
     meta = read_json(path / 'done.json')
@@ -54,6 +52,13 @@ def repeat_fit(job):
     pd.testing.assert_index_equal(ref.index, test.index)
     np.testing.assert_allclose(test.y, ref.y, atol=1e-10)
     branch = None if z.branch == 'tabular' else z.branch
+    return meta, a, b, sizes, y, test, ref, branch
+
+
+def repeat_fit(job):
+    # Keep the mask and tuning result fixed. Change only the PyTorch seed.
+    root, z, seeds, out = job
+    meta, a, b, sizes, y, test, ref, branch = inputs(root, z)
     for seed in seeds:
         pred, *rest = fit(meta['params'], a, b, sizes, y, sequence=branch, seed=seed)
         assert rest[-1] == meta['parameters']
@@ -85,6 +90,76 @@ def stability(root, out, workers):
     assert len(df) == 80 and not df.duplicated(['role', 'source', 'seed']).any()
     assert np.isfinite(df[METRICS]).all().all()
     df.sort_values(['role', 'source', 'seed']).to_csv(out / 'seed-scores.csv', index=False)
+
+
+def primary_fit(job):
+    """Compare two predictions from the same seed-42 fit, changing only test inputs."""
+    from copy import deepcopy
+    root, z = job
+    meta, a, b, sizes, y, test, _, branch = inputs(root, z)
+    limited = deepcopy(b)
+
+    # Standardisation preserves ordering. Indicators in these matrices already span 0 and 1.
+    def bound(train, future):
+        future.clamp_(train.amin(dim=0), train.amax(dim=0))
+
+    if branch is None:
+        bound(a[0], limited[0])
+    else:
+        bound(a.tab[0], limited.tab[0])
+        if a.mecze is not None:
+            bound(a.mecze[0], limited.mecze[0])
+        if a.dni is not None:
+            # Clip readership only, retaining the daily observation mask.
+            bound(a.dni[0][:, :, 0].flatten(), limited.dni[0][:, :, 0])
+
+    # Use the original inference batch size for both predictions.
+    preds = {}
+    def evaluate(net, predict):
+        assert not net.training
+        batches = torch.arange(len(test)).split(1024 if branch is None else 256)
+        with torch.inference_mode():
+            for name, data in [('refit', b), ('bounded', limited)]:
+                preds[name] = med(torch.cat([predict(data, idx) for idx in batches]))
+
+    pred, *rest = fit(meta['params'], a, b, sizes, y, sequence=branch, seed=SEED, fitted_model=evaluate)
+    np.testing.assert_array_equal(preds['refit'], pred)
+    assert rest[-1] == meta['parameters'] and np.isfinite(preds['bounded']).all()
+    rows = []
+    errors = test[['tm_eur_t', 'tm_eur_h']].copy()
+    for name, p in preds.items():
+        err = losses(test, p)[:, 0]
+        errors[name] = err
+        rows.append(dict(role=z.role, source=z.source, model=z.model, setting=name, seed=SEED,
+                         n=len(test), players=test.index.get_level_values('tm_id').nunique(),
+                         **metrics(test, p), max_abs_error=err.max(), max_share=err.max()/err.sum()))
+    print(z.role, z.source, 'MAE:', *(round(r['mae_eur'], 2) for r in rows), flush=True)
+    return rows, errors
+
+
+def primary_bounds(root, out, workers):
+    """Pair TM + EA and all-source errors by player and date. Export aggregate results only."""
+    import subprocess
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(primary_fit, [(root, z) for z in selected(root)]))
+    stats = pd.DataFrame([row for rows, _ in results for row in rows])
+    assert len(stats) == 16 and np.isfinite(stats[METRICS]).all().all()
+    errors = {(rows[0]['role'], rows[0]['source']): df for rows, df in results}
+    pairs = []
+    for role in ROLES:
+        base = errors[role, 'tm_fifa']
+        for source in SOURCES:
+            pd.testing.assert_frame_equal(base.iloc[:, :2], errors[role, source].iloc[:, :2])
+        for setting in ['refit', 'bounded']:
+            df = pd.DataFrame(dict(base_error=base[setting], full_error=errors[role, 'tm_fifa_statsbomb'][setting]))
+            pairs.append(df.reset_index().assign(role=role, setting=setting))
+    script = Path(__file__).with_name('04_tables_figures.R')
+    result = subprocess.run(['Rscript', '--vanilla', str(script), '--primary-bounds', str(DRAWS), str(SEED)],
+                            input=pd.concat(pairs).to_csv(index=False), capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    stats.to_csv(out / 'test-bounds.csv', index=False)
+    (out / 'test-contrasts.csv').write_text(result.stdout)
 
 
 def backtest(job):
@@ -280,7 +355,7 @@ def main():
     parser.add_argument('--root', type=Path, default=Path('private/data'))
     parser.add_argument('--out', type=Path, default=Path('results/robustness'))
     parser.add_argument('--workers', type=int, default=8)
-    parser.add_argument('--stage', choices=['all', 'seeds', 'rolling', 'probabilities'], default='all')
+    parser.add_argument('--stage', choices=['all', 'bounds', 'seeds', 'rolling', 'probabilities'], default='all')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     if args.stage in ('probabilities', 'all'):
@@ -288,6 +363,8 @@ def main():
             df.to_csv(args.out / (name + '.csv'), index=False)
     if args.stage in ('seeds', 'all'):
         stability(args.root.resolve(), args.out, args.workers)
+    if args.stage in ('bounds', 'all'):
+        primary_bounds(args.root.resolve(), args.out, args.workers)
     if args.stage in ('rolling', 'all'):
         rolling(args.root.resolve(), args.out, args.workers)
 

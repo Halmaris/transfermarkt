@@ -3,7 +3,6 @@ suppressPackageStartupMessages({
   library(dplyr)
   library(tidyr)
   library(ggplot2)
-  library(tikzDevice)
 })
 
 draw_manuscript_figures <- function(folder) {
@@ -27,7 +26,7 @@ draw_manuscript_figures <- function(folder) {
   # All labels pass through TeX. Fixed metadata lets the audit compare rerendered vector PDFs.
   save_tex <- function(p, name, height) {
     path <- paste0(name, '.tex')
-    tikz(path, standAlone = TRUE, width = 5.85, height = height, sanitize = FALSE,
+    tikzDevice::tikz(path, standAlone = TRUE, width = 5.85, height = height, sanitize = FALSE,
          timestamp = FALSE, engine = 'pdftex')
     print(p)
     dev.off()
@@ -194,6 +193,16 @@ reproduce_comparison <- function(args) {
     cross <- read_result('entry-probability') %>% filter(role == 'pole', origin == 'pooled')
     stopifnot(nrow(seeds) == 8, all(seeds$runs == 10), nrow(dates) == 16, all(dates$origins == 6),
               nrow(cross) == 1, abs(cross$carry_threshold - cross$fresh_gain / (cross$fresh_gain - cross$carried_gain)) < 1e-10)
+    # Reconstruct the pooled primary comparison from the paired seed-42 fits.
+    checks <- read_result('test-contrasts') %>% filter(origin == 'pooled')
+    fits <- read_result('test-bounds') %>%
+      filter(source %in% c('tm_fifa', 'tm_fifa_statsbomb')) %>%
+      select(role, setting, n, source, mae_eur) %>% pivot_wider(names_from = source, values_from = mae_eur) %>%
+      inner_join(checks, by = c('role', 'setting', 'n'))
+    stopifnot(nrow(fits) == 4, all(abs(fits$tm_fifa - fits$base_mae) < 1e-5),
+              all(abs(fits$tm_fifa_statsbomb - fits$full_mae) < 1e-5),
+              all(abs(fits$gain_pct - 100 * (1 - fits$full_mae / fits$base_mae)) < 1e-8))
+    write.csv(checks, file.path(plot_dir, 'test-contrasts.csv'), row.names = FALSE)
     write.csv(seeds, file.path(plot_dir, 'seed_summary.csv'), row.names = FALSE)
     write.csv(dates, file.path(plot_dir, 'rolling_summary.csv'), row.names = FALSE)
     write.csv(read_result('probability-scores'), file.path(plot_dir, 'probability_scores.csv'), row.names = FALSE)
@@ -298,6 +307,16 @@ if (length(args) == 3L && args[1] == '--league-sensitivity') {
                   gain_pct, lower_pct = lower, upper_pct = upper)
     }) %>% ungroup()
   write.csv(groups, stdout(), row.names = FALSE)
+  quit(save = 'no')
+}
+if (length(args) == 3L && args[1] == '--primary-bounds') {
+  df <- read.csv(file('stdin'))
+  stopifnot(!anyNA(df), !anyDuplicated(df[c('role', 'setting', 'tm_id', 't')]))
+  gains <- bind_rows(mutate(df, origin = 'pooled'), mutate(df, origin = t)) %>%
+    group_by(role, setting, origin) %>%
+    group_modify(function(part, key) summarise_band(part, as.integer(args[2]), as.integer(args[3]))) %>%
+    ungroup()
+  write.csv(gains, stdout(), row.names = FALSE)
   quit(save = 'no')
 }
 if (length(args) == 3L && args[1] == '--value-sensitivity') {
