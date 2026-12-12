@@ -236,7 +236,8 @@ def fit_readership_candidate(models, out, role, variant, regime, trials, seed):
     return str(dest)
 
 
-def fit(inputs, root, workers):
+def fit(inputs, root, workers, demo=False):
+    trials = 2 if demo else 100
     exp = root/NEW
     work = exp/CASE
     for folder in (work/'zbiory', exp/'dane'/CASE/'zbiory'):
@@ -245,16 +246,16 @@ def fit(inputs, root, workers):
             folder.symlink_to(os.path.relpath(inputs, folder.parent), target_is_directory=True)
         if folder.resolve(strict=True) != inputs:
             raise ValueError(f'Input directory differs from the previous run: {folder}')
-    select_masks(inputs, work/'selekcja_lasso', n_trials=100, seed=42)
+    select_masks(inputs, work/'selekcja_lasso', n_trials=10 if demo else 100, seed=42)
     with ProcessPoolExecutor(max_workers=workers, mp_context=get_context('spawn')) as pool:
         fits = []
         for role, source, regime in product(ROLE, WARIANTY, ('pelne', 'lasso')):
             for method in METODY:
                 if method != 'mlp_gru' or 'statsbomb' in source:
                     fits.append(pool.submit(fit_candidate, work, work/'porownanie', role, source,
-                                            method, regime, 100, 42))
+                                            method, regime, trials, 42))
             fits.append(pool.submit(fit_readership_candidate, work, work/'porownanie_gru_odslon',
-                                    role, source, regime, 100, 42))
+                                    role, source, regime, trials, 42))
         for completed in as_completed(fits):
             print(completed.result(), flush=True)
     # Only validation losses enter the regime choice for the distributional networks.
@@ -275,21 +276,21 @@ def fit(inputs, root, workers):
     pd.DataFrame(rows).to_csv(register/'metryki.csv', index=False)
     from mixtures import fit_recurrent_mixture, fit_tabular_mixture, jobs
     with ProcessPoolExecutor(max_workers=workers, mp_context=get_context('spawn')) as pool:
-        fits = [pool.submit(fit_tabular_mixture, root, role, source)
+        fits = [pool.submit(fit_tabular_mixture, root, role, source, trials)
                 for role, source in product(ROLES, SOURCES)]
-        fits.extend(pool.submit(fit_recurrent_mixture, root, *job) for job in jobs())
+        fits.extend(pool.submit(fit_recurrent_mixture, root, *job, trials) for job in jobs())
         for completed in as_completed(fits):
             completed.result()
 
 
-def score(root, out):
+def score(root, out, demo=False):
     from evaluation import comparison
     panels = {}
     for role in ROLES:
         folder = root/NEW/'dane'/CASE/'zbiory'/role
         panels[CASE, role] = {s: pd.read_csv(input_file(folder/s/'wynik.csv.gz'), float_precision='round_trip')
                               .set_index(KEY, verify_integrity=True).sort_index() for s in ('walidacyjny', 'testowy')}
-    catalog, scores, contrasts, entry, dated = comparison(root, panels)
+    catalog, scores, contrasts, entry, dated = comparison(root, panels, trials=2 if demo else 100)
     pairs = [(r, label, *values) for r, group in contrasts.items() for label, values in group.items()]
     limits = pd.DataFrame(pairs, columns=['role', 'contrast', 'estimate_EUR', 'lower_EUR', 'upper_EUR'])
     out.mkdir(parents=True, exist_ok=True)
@@ -301,12 +302,17 @@ def score(root, out):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--demo', action='store_true', help='Short run on the bundled synthetic panel only.')
     parser.add_argument('--inputs', type=Path, default=Path('private/prepared'))
     parser.add_argument('--run', type=Path, default=Path('private/refit'))
     parser.add_argument('--workers', type=int, default=8)
     parser.add_argument('--score-only', action='store_true', help='Reuse fits in --run.')
     parser.add_argument('--out', type=Path, default=Path('results/refit'))
     args = parser.parse_args()
+    if args.demo:
+        args.inputs = Path('results/demo/prepared')
+        args.run = Path('results/demo/fits')
+        args.out = Path('results/demo/scores')
     if args.workers < 1:
         parser.error('Use at least one worker.')
     if not args.score_only:
@@ -315,5 +321,5 @@ if __name__ == '__main__':
         # The archived study is read through --score-only. New fits have their own directory.
         if (args.run/NEW/'dane/panel_cech.csv.gz').exists():
             parser.error('Choose a separate directory for the new fits.')
-        fit(args.inputs.resolve(), args.run.resolve(), args.workers)
-    score(args.run.resolve(), args.out)
+        fit(args.inputs.resolve(), args.run.resolve(), args.workers, args.demo)
+    score(args.run.resolve(), args.out, args.demo)

@@ -17,3 +17,5 @@
 !/data/additional_fees.csv
 !/results/
 !/results/published.zip
+!/renv.lock
+!/data/synthetic.csv

@@ -127,6 +127,21 @@ draw_manuscript_figures <- function(folder) {
     p <- patchwork::wrap_plots(parts,ncol=1) + patchwork::plot_annotation(caption='EUR millions; each panel has its own horizontal scale.')
     save_tex(p,'local-shap',5.05)
   }
+  if (file.exists('calibration.csv')) {
+    curve <- read_plot('calibration') %>%
+      filter(source == 'tm_fifa_statsbomb') %>%
+      mutate(role = factor(role, c('pole','bramka'), c('Outfield','Goalkeepers')),
+             panel = factor(direction, c('down','same','up'), c('(a) Decrease','(b) Unchanged','(c) Increase')))
+    p <- ggplot(curve, aes(predicted, observed, colour = role, shape = role)) +
+      geom_abline(intercept = 0, slope = 1, linewidth = .35, colour = stone, linetype = 2) +
+      geom_line(linewidth = .48, alpha = .9) + geom_point(size = 1.5) +
+      facet_wrap(~panel, nrow = 1) + scale_colour_manual(values = colours) +
+      scale_shape_manual(values = c(16,17)) +
+      scale_x_continuous(breaks = c(0,.5,1), labels = c('0','0.5','1'), limits = c(0,1)) +
+      scale_y_continuous(breaks = c(0,.25,.5,.75,1), labels = scales::label_number(accuracy = .01, trim = TRUE), limits = c(0,1)) +
+      coord_fixed() + theme(panel.spacing.x = grid::unit(4, 'mm')) + labs(x = 'Mean predicted probability', y = 'Observed proportion')
+    save_tex(p, 'calibration', 2.68)
+  }
   if (file.exists('learning.csv')) {
     d <- read_plot('learning') %>% mutate(panel=role_panels(role))
     best <- d %>% filter(split=='Validation') %>% group_by(panel) %>% slice_min(log_mae,n=1,with_ties=FALSE)
@@ -155,6 +170,34 @@ reproduce_comparison <- function(args) {
   dir.create(plot_dir, showWarnings = FALSE, recursive = TRUE)
   entries <- read.csv(file.path(folder, 'source-by-entry.csv'))
   scores <- read.csv(file.path(folder, 'primary-scores.csv'))
+  # Recover winners from validation alone and check each scored configuration.
+  val <- read.csv(file.path(folder, 'primary-validation.csv')) %>%
+    group_by(role, source) %>% slice_min(val, n = 1, with_ties = FALSE) %>% ungroup()
+  matches <- scores %>% filter(source != 'persistence') %>%
+    inner_join(val, by = c('role', 'source', 'model', 'mask'), suffix = c('_test','_validation'))
+  stopifnot(nrow(matches) == 8, all(abs(matches$val_test - matches$val_validation) < 1e-12))
+  if (file.exists(file.path(folder, 'probability-scores.csv'))) {
+    read_result <- function(name) read.csv(file.path(folder, paste0(name, '.csv')))
+    prob <- read_result('probability-scores') %>%
+      inner_join(matches, by = c('role','source','model','n'), suffix = c('', '_table'))
+    stopifnot(nrow(prob) == 8, all(abs(prob$skill - (1 - prob$brier / prob$prior_brier)) < 1e-10),
+              all(abs(prob$mae_eur - prob$mae_eur_table) < 1e-5))
+    cal <- read_result('calibration') %>% group_by(role, source, direction) %>%
+      summarise(n = sum(n), .groups = 'drop') %>% left_join(prob, by = c('role','source'))
+    stopifnot(nrow(cal) == 24, all(cal$n.x == cal$n.y))
+    seeds <- read_result('seed-scores') %>% group_by(role, source) %>%
+      summarise(runs = n_distinct(seed), mean_mae = mean(mae_eur), sd_mae = sd(mae_eur),
+                min_mae = min(mae_eur), max_mae = max(mae_eur), .groups = 'drop')
+    dates <- read_result('rolling-scores') %>% group_by(role, source, model) %>%
+      summarise(origins = n_distinct(origin), mae = weighted.mean(mae_eur, n),
+                bounded = weighted.mean(bounded_mae, n), .groups = 'drop')
+    cross <- read_result('entry-probability') %>% filter(role == 'pole', origin == 'pooled')
+    stopifnot(nrow(seeds) == 8, all(seeds$runs == 10), nrow(dates) == 16, all(dates$origins == 6),
+              nrow(cross) == 1, abs(cross$carry_threshold - cross$fresh_gain / (cross$fresh_gain - cross$carried_gain)) < 1e-10)
+    write.csv(seeds, file.path(plot_dir, 'seed_summary.csv'), row.names = FALSE)
+    write.csv(dates, file.path(plot_dir, 'rolling_summary.csv'), row.names = FALSE)
+    write.csv(read_result('probability-scores'), file.path(plot_dir, 'probability_scores.csv'), row.names = FALSE)
+  }
   stopifnot(!anyDuplicated(entries[c('role', 'endpoint')]), all(entries$n > 0))
   comparison <- entries %>%
     group_by(role) %>%

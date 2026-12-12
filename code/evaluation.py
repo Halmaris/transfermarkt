@@ -327,7 +327,7 @@ def named(root,d):
 # Select individual models on validation before scoring the four source bundles.
 
 
-def candidates(root):
+def candidates(root, *, demo=False):
     from mixtures import TABULAR_STUDY, RECURRENT_STUDY, jobs
     # Only identities, masks and validation losses enter the selection register.
     columns = ['badanie', 'proba', 'scenariusz', 'grupa', 'wariant', 'metoda', 'wejscie', 'mae_log_walidacja']
@@ -345,14 +345,17 @@ def candidates(root):
     assert np.isfinite(data.val).all() and not data.duplicated(['role','source','model','mask']).any()
     assert len(original) == 88 and len(eligible) == 24
     data['selected'] = data.val.eq(data.groupby(['role','source']).val.transform('min'))
+    if demo:
+        # Small fictional panels can produce exact ties. Prefer the first minimum.
+        data['selected'] = data.index.isin(data.groupby(['role','source']).val.idxmin())
     assert data.groupby(['role','source']).selected.sum().eq(1).all()
     return data
 
 
-def comparison(root, cohorts, value_rows=None):
+def comparison(root, cohorts, value_rows=None, trials=100):
     from mixtures import TABULAR_STUDY, RECURRENT_STUDY
     from network_comparisons import load_fit
-    all_models = candidates(root)
+    all_models = candidates(root, demo=trials == 2)
     winners = all_models.loc[all_models.selected].set_index(['role','source'])
     rows, comparisons, entry_rows, dated = [], {}, [], []
     for role in ROLES:
@@ -369,7 +372,7 @@ def comparison(root, cohorts, value_rows=None):
                 if model.startswith('mixture_'):
                     branch = model.removeprefix('mixture_')
                     directory = root/TABULAR_STUDY/role/source if branch=='tabular' else root/RECURRENT_STUDY/role/source/branch
-                    meta, pred_frame = load_fit(directory, test)
+                    meta, pred_frame = load_fit(directory, test, trials)
                     assert meta['val_log_mae'] == val
                     pred = pred_frame.y_hat.to_numpy()
                 else:

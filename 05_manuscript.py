@@ -25,13 +25,13 @@ from interpretation import GROUPS, IMPORTANCE_REPEATS, family
 
 # Render audited R/ggplot2 data through tikzDevice and pdfLaTeX.
 
-NAMES=('sources','horizons','importance','fee-scatter','local-shap','learning')
+NAMES=('sources','horizons','importance','fee-scatter','local-shap','learning','calibration')
 
 def statistical_figures(out):
     here=Path(__file__).resolve().parent
     with TemporaryDirectory() as tmp:
         folder=Path(tmp)
-        for key in ('source-contrasts','horizons','importance','fee-points','local-shap','learning'):
+        for key in ('source-contrasts','horizons','importance','fee-points','local-shap','learning','calibration'):
             (folder/(key+'.csv')).write_text(out[key+'.csv'])
         env=os.environ.copy()
         env.update(PATH='/Library/TeX/texbin:'+env['PATH'],SOURCE_DATE_EPOCH='946684800',FORCE_SOURCE_DATE='1')
@@ -402,6 +402,98 @@ def entry_quantities(entries):
     return quantities
 
 
+def robustness(root, out, n):
+    """Recompute distributions from predictions. Summarise the two sets of repeated fits."""
+    import runpy
+    from zipfile import ZipFile
+    here = Path(__file__).resolve().parent
+    script = runpy.run_path(str(here/'03_robustness.py'))
+    frames = script['diagnostics'](root.resolve())
+    for name in ['rolling-scores', 'seed-scores', 'seed-replay']:
+        path = here/'results/robustness'/(name+'.csv')
+        if path.is_file():
+            frames[name] = pd.read_csv(path, float_precision='round_trip')
+        else:
+            with ZipFile(here/'results/published.zip') as z:
+                frames[name] = pd.read_csv(io.BytesIO(z.read(name+'.csv')), float_precision='round_trip')
+    for key, df in frames.items():
+        out[key+'.csv'] = df.to_csv(index=False)
+    keys = ['role', 'source']
+    prob = frames['probability-scores'].set_index(keys)
+    scores = pd.read_csv(io.StringIO(out['primary-scores.csv'])).query("source != 'persistence'").set_index(keys).loc[prob.index]
+    assert (prob.model == scores.model).all() and (prob.n == scores.n).all()
+    np.testing.assert_allclose(prob.mae_eur, scores.mae_eur, atol=1e-5, rtol=0)
+    seeds = frames['seed-scores']
+    assert len(seeds) == 80 and not seeds.duplicated(keys+['seed']).any()
+    assert set(seeds.seed) == set(script['SEEDS']) and len(seeds.groupby(keys)) == 8
+    assert seeds.groupby(keys).size().eq(10).all()
+    replay = frames['seed-replay'].set_index(keys).loc[prob.index]
+    assert replay.seed.eq(42).all() and len(replay) == 8
+    np.testing.assert_allclose(replay.archived_mae, prob.mae_eur, rtol=1e-10)
+    n['ReplayDelta'] = f'{(replay.mae_eur - replay.archived_mae).abs().max():,.0f}'
+    n['SeedCount'] = seeds.seed.nunique()
+    roll = frames['rolling-scores']
+    assert not roll.duplicated(keys+['model','origin']).any() and len(roll) == 96
+    assert (roll.validation_start < roll.origin).all() and set(roll.origin) == set(script['DATES'])
+    assert roll.groupby(['role','origin']).n.nunique().eq(1).all()
+    n.update(RollDates=roll.origin.nunique(), RollFirst='June '+min(roll.origin)[:4], RollLast='December '+max(roll.origin)[:4])
+    n.update(ProbLow=50, ProbMid=80, ProbHigh=95)
+    pooled = frames['entry-probability'].query("origin == 'pooled'").set_index('role')
+    u = pooled.loc['pole']
+    n.update(Crossing=u.carry_threshold*100, CrossValid=int(u.valid_crossings), CrossLow=u.lo*100, CrossHigh=u.hi*100,
+             FreshProb=u.predicted_fresh*100, FreshTrue=u.observed_fresh*100)
+    cal = frames['calibration']
+    fields, history = [], []
+    for role, prefix, label in [('pole', 'Out', 'Outfield'), ('bramka','GK','GK')]:
+        if fields:
+            fields.append(r'\addlinespace')
+            history.append(r'\addlinespace')
+        data = seeds.loc[seeds.role.eq(role)].pivot(index='seed', columns='source', values='mae_eur')
+        values = 100*(1-data.tm_fifa_statsbomb/data.tm_fifa)
+        n[prefix+'SeedWins'] = int((values > 0).sum())
+        for stat, v in [('Mean',values.mean()), ('Low',values.min()), ('High',values.max())]:
+            n[prefix+'Seed'+stat] = f'{v:.2f}'
+        part = roll.loc[roll.role.eq(role)]
+        all_dates = part.pivot(index=['origin','n'],columns=['model','source'],values='mae_eur')
+        n[prefix+'RollN'] = int(all_dates.index.get_level_values('n').to_numpy().sum())
+        n[prefix+'RollWins'] = int((all_dates.mixture.tm_fifa_statsbomb < all_dates.mixture.tm_fifa).sum())
+        means = part.groupby(['model','source']).apply(lambda g: pd.Series(
+            {col:np.average(g[col],weights=g.n) for col in ['mae_eur','bounded_mae']}))
+        n[prefix+'RollGain'] = f"{100*(1-means.loc[('mixture','tm_fifa_statsbomb'),'mae_eur']/means.loc[('mixture','tm_fifa'),'mae_eur']):.2f}"
+        f = prob.loc[(role,'tm_fifa_statsbomb')]
+        n[prefix+'Skill'] = f'{100*f.skill:.2f}'
+        bins = cal.query("role==@role and source=='tm_fifa_statsbomb' and direction=='same'")
+        assert bins.n.sum() == f.n
+        for col,name in [('predicted','StayPred'),('observed','StayTrue')]:
+            n[prefix+name] = 100*np.average(bins[col], weights=bins.n)
+        n[prefix+'MassHalf'] = 100*f.mass50
+        n[prefix+'CoverHalf'] = 100*f.coverage50
+        n[prefix+'CoverHigh'] = 100*f.coverage95
+        for source in SOURCES:
+            p = prob.loc[(role,source)]
+            a = data[source]/1000
+            tag = label if source=='tm' else ''
+            def best(v, flag):
+                return r'\textbf{'+v+'}' if flag else v
+            win = p.brier == prob.loc[role].brier.min()
+            fields.append(row(tag, LABELS[source], best(f'{p.brier:.3f}',win), best(f'{100*p.skill:.2f}',win),
+                              *[f'{100*p["coverage"+str(h)]:.1f}' for h in (50,80,95)],
+                              f'{a.mean():.1f} $\\pm$ {a.std():.1f}', f'{a.min():.1f}--{a.max():.1f}'))
+            cells = []
+            for col in ('mae_eur','bounded_mae'):
+                pair = [means.loc[(m,source),col]/1000 for m in ('scalar','mixture')]
+                for val in pair:
+                    shown = f'{val:,.1f}' if val < 10000 else f'{val:,.0f}'
+                    cells.append(best(shown, val==min(pair)))
+            history.append(row(tag, LABELS[source], *cells))
+    out['probability.tex'] = table('llrrrrrrr', ['Role','Inputs',r'BS $\downarrow$',r'Skill $\uparrow$',r'PI50',r'PI80',r'PI95',r'MAE $\pm$ SD','Range'], fields)
+    out['rolling.tex'] = table('llrrrr',['Role','Inputs',r'Scalar $\downarrow$',r'Mixture $\downarrow$',r'Scalar (B) $\downarrow$',r'Mixture (B) $\downarrow$'],history)
+    extreme = roll.loc[roll.max_share.idxmax()]
+    assert (extreme.role,extreme.source,extreme.origin,extreme.model)==('pole','tm_statsbomb','2022-12-31','mixture')
+    n.update(ExtremeDate='December '+extreme.origin[:4], ExtremeShare=f'{100*extreme.max_share:.3f}',
+             ExtremeRaw=f'{extreme.mae_eur/1e9:.2f}', ExtremeBound=f'{extreme.bounded_mae/1e3:.1f}')
+
+
 def build(root, full):
     n,c,s,_,select,pairs,fees,checks,series=analyse(root,full)
     out={}
@@ -619,6 +711,7 @@ def build(root, full):
     from ensembles import exhibits as ensemble_exhibits
     out.update(ensemble_exhibits(root,n,row,LABELS))
     out['search.tex']=search_table(code)
+    robustness(root, out, n)
     out['numbers.tex']=''.join(r'\newcommand{\val'+key+'}{'+(value if isinstance(value,str) else f'{value:.2f}' if key in ('FeeGain','FeeModel','FeeLow','FeeHigh','FeeBase') else f'{value:.1f}' if isinstance(value,(float,np.floating)) else f'{value:,}')+'}\n' for key,value in n.items())
     # Typeset numeric signs without touching dates, text hyphens, missing entries or TeX commands.
     for key in list(out):

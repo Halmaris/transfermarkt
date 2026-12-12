@@ -165,10 +165,10 @@ NAMES={'tabular':'Tabular only','matches':'Matches','views':'Readership','both':
 ORDER=list(NAMES)
 
 
-def load_fit(f, target):
+def load_fit(f, target, expected_trials=N_TRIALS):
     meta=read_json(f/'done.json')
     trials=pd.read_csv(f/'trials.csv').query("state=='COMPLETE'")
-    assert len(trials)==N_TRIALS==meta['trials'] and trials.number.nunique()==N_TRIALS
+    assert len(trials)==expected_trials==meta['trials'] and trials.number.nunique()==expected_trials
     best=trials.set_index('number').loc[meta['trial']]
     np.testing.assert_allclose([best.value,trials.value.min()],meta['val_log_mae'],atol=1e-12,rtol=0.)
     for key,value in meta['params'].items():np.testing.assert_allclose(best['params_'+key],value)

@@ -43,11 +43,11 @@ def reference(exp, role, source):
     return rows.sort_values(['mae_log_walidacja','priority']).iloc[0]
 
 
-def fit(params, a, b, sizes, target, timing=None, sequence=None, after_epoch=None, fitted_model=None):
+def fit(params, a, b, sizes, target, timing=None, sequence=None, after_epoch=None, fitted_model=None, seed=SEED):
     """Train the shared encoder and seven outputs by joint negative log likelihood."""
     from networks import _Siec
     start=time.perf_counter()
-    torch.manual_seed(SEED)
+    torch.manual_seed(seed)
     if sequence is None:
         net=_Siec(a[0].shape[1],sizes,0,params)
         predict=lambda data,idx:net(data,None,idx)
@@ -114,7 +114,7 @@ def fit(params, a, b, sizes, target, timing=None, sequence=None, after_epoch=Non
     return pred,p,mu,sigma,sum(z.numel() for z in net.parameters())
 
 
-def fit_tabular_mixture(root,role,source):
+def fit_tabular_mixture(root,role,source,trials_count=N_TRIALS):
     from optuna.trial import TrialState
     exp=root/NEW
     from networks import _tabela, zaproponuj
@@ -145,9 +145,9 @@ def fit_tabular_mixture(root,role,source):
     def progress(st,trial):
         if (trial.number+1)%10==0:
             print(f'{role}/{source} {trial.number+1} trials; validation {st.best_value:.5f}',flush=True)
-    study.optimize(objective,n_trials=N_TRIALS-done,callbacks=[progress])
+    study.optimize(objective,n_trials=trials_count-done,callbacks=[progress])
     trials=study.trials_dataframe()
-    assert sum(trials.state=='COMPLETE')==N_TRIALS
+    assert sum(trials.state=='COMPLETE')==trials_count
     trials.to_csv(out/'trials.csv',index=False)
     params=study.best_params
     x,y=read('uczacy','koncowy');v,yv=read('walidacyjny','koncowy');xt,yt=read('testowy','koncowy')
@@ -163,7 +163,7 @@ def fit_tabular_mixture(root,role,source):
     result['y_hat']=pred
     result.to_csv(out/'forecasts.csv.gz')
     meta=dict(role=role,source=source,regime=ref.wejscie,n_test=len(yt),parameters=n,fit_and_predict_s=time.perf_counter()-start,
-              val_log_mae=study.best_value,trial=study.best_trial.number,params=params,trials=N_TRIALS,torch=torch.__version__,optuna=optuna.__version__)
+              val_log_mae=study.best_value,trial=study.best_trial.number,params=params,trials=trials_count,torch=torch.__version__,optuna=optuna.__version__)
     pending=out/'done.tmp'
     pending.write_text(json.dumps(meta,indent=2)+'\n')
     pending.replace(out/'done.json')
@@ -249,7 +249,7 @@ def prepare(root,role,source,branch,final,regime):
     return a,b,sizes,y.y,yt
 
 
-def fit_recurrent_mixture(root,role,source,branch):
+def fit_recurrent_mixture(root,role,source,branch,trials_count=N_TRIALS):
     exp=root/NEW
     from networks import zaproponuj
     from networks import parametry
@@ -268,9 +268,9 @@ def fit_recurrent_mixture(root,role,source,branch):
         pred,*_=fit(pars,a,b,sizes,target,sequence=branch)
         return float(np.mean(np.abs(yv.y.to_numpy()-pred)))
     done=len(study.get_trials(states=(optuna.trial.TrialState.COMPLETE,)))
-    study.optimize(objective,n_trials=N_TRIALS-done)
+    study.optimize(objective,n_trials=trials_count-done)
     trials=study.trials_dataframe()
-    assert trials.state.eq('COMPLETE').sum()==N_TRIALS
+    assert trials.state.eq('COMPLETE').sum()==trials_count
     trials.to_csv(folder/'trials.csv',index=False)
     del a,b
     a,b,sizes,target,yt=prepare(root,role,source,branch,True,regime)
@@ -282,7 +282,7 @@ def fit_recurrent_mixture(root,role,source,branch):
     df['sigma_down'],df['sigma_up']=sigma.T
     df['y_hat']=pred
     df.to_csv(folder/'forecasts.csv.gz')
-    meta=dict(role=role,source=source,branch=branch,regime=regime,parameters=count,n_test=len(yt),trials=N_TRIALS,
+    meta=dict(role=role,source=source,branch=branch,regime=regime,parameters=count,n_test=len(yt),trials=trials_count,
               val_log_mae=study.best_value,trial=study.best_trial.number,params=study.best_params,**timing)
     tmp=folder/'done.tmp';tmp.write_text(json.dumps(meta,indent=2)+'\n');tmp.replace(folder/'done.json')
     print(role,source,branch,'complete',flush=True)
