@@ -12,6 +12,8 @@ import numpy as np
 import pandas as pd
 
 from panel import KEY, ROLES, SPLITS, VARIANTS, write_csv
+from study_files import input_file
+
 from tm_features import TRAUMA, injuries
 
 ONSET = ['tm_urazy_365', 'tm_dni_od_urazu']
@@ -64,7 +66,7 @@ PILOT_ONSET = {
 
 
 def read(path):
-    return pd.read_csv(path, dtype=str, keep_default_na=False)
+    return pd.read_csv(input_file(path), dtype=str, keep_default_na=False)
 
 
 def ledger(root, tm):
@@ -277,7 +279,7 @@ def publish(root, out):
                 dest.mkdir(parents=True)
                 source = base / group / split
                 for name in ('wynik.csv.gz', 'mecze_statsbomb.csv.gz'):
-                    (dest / name).symlink_to(source / name)
+                    (dest / name).symlink_to(input_file(source / name).resolve(strict=True))
                 active = initial.index.intersection(extras.index)
                 f = initial[ONSET + DURATION].apply(pd.to_numeric)
                 for c in EXTRA:
@@ -366,7 +368,7 @@ def validate(root, out):
             assert len(actual) == len(target) and target.index.is_unique and original.index.equals(target.index)
             for version in (enriched, with_history):
                 for name in ('wynik.csv.gz', 'mecze_statsbomb.csv.gz'):
-                    assert (base / folder / name).samefile(version / folder / name)
+                    assert input_file(base / folder / name).samefile(input_file(version / folder / name))
             for name in VARIANTS:
                 fname = f'X_{name}.csv.gz'
                 old, new, history = [read(d / folder / fname).set_index(KEY) for d in (base, enriched, with_history)]

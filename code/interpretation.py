@@ -18,6 +18,8 @@ from scipy.special import softmax
 
 from evaluation import CASE, NEW, candidates, fee_cohort, named, read_json, winners
 from mixtures import RECURRENT_STUDY, fit, mixture_median, prepare
+from study_files import input_file
+
 
 # Refit the frozen six-month winners and explain log changes by family and raw field.
 
@@ -147,7 +149,7 @@ def explain_scalar_models(root,output):
         previous=read_json(out/'run.json') if (out/'run.json').is_file() else None
         design={'permutations':IMPORTANCE_REPEATS,'field_shap_orders':IMPORTANCE_REPEATS}
         design_file=out/'importance-design.json'
-        if previous and d.winner and design_file.is_file() and read_json(design_file)==design:
+        if previous and d.winner and input_file(design_file).is_file() and read_json(design_file)==design:
             required=('permutations.csv','shap_local.csv','shap_summary.csv','field_permutations.csv','field_importance.csv','field_local.csv')
             if all((out/file).is_file() for file in required):continue
         if previous and not d.winner and (method.startswith('mlp') or 'size' in previous):continue

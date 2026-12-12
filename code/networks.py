@@ -7,6 +7,8 @@ import pandas as pd
 import torch
 from torch import nn
 
+from study_files import input_file
+
 # Predict six-month log valuation changes with tabular and match-sequence networks.
 
 
@@ -195,7 +197,7 @@ def parametry(trial, matches):
 
 def wczytaj_dni(path, index):
     """Align the 112 daily observations to each model row."""
-    with np.load(path, allow_pickle=False) as f:
+    with np.load(input_file(path), allow_pickle=False) as f:
         ids, origins, views = (f[c] for c in ('tm_id', 't', 'views'))
     if ids.dtype != np.int64 or origins.dtype.kind != 'U' or ids.ndim != 1 or origins.shape != ids.shape:
         raise ValueError(f'Nieprawidłowe klucze NPZ: {path}')

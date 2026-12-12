@@ -465,7 +465,9 @@ def build(root, full):
     from evaluation import comparison
     value_rows = []
     catalog, primary, ci, entries, dated_entries = comparison(root, c, value_rows)
-    # Keep individual losses in memory; only six aggregate rows are published.
+    from league_coverage import coverage_exhibits
+    out.update(coverage_exhibits(root, pd.concat(value_rows), catalog, c, n))
+    # Keep individual losses in memory and publish aggregate results.
     script = Path(__file__).resolve().with_name('04_tables_figures.R')
     result = subprocess.run(['Rscript', '--vanilla', str(script), '--value-sensitivity', str(DRAWS), str(SEED)],
                             input=pd.concat(value_rows).to_csv(index=False), text=True, capture_output=True, check=True)
@@ -600,6 +602,16 @@ def build(root, full):
     from network_comparisons import tabular_exhibits as direction_exhibits
     dated_heads, direction_tables = direction_exhibits(root,c,select,n,row,table,LABELS)
     out.update(direction_tables)
+    fixed = pd.read_csv(io.StringIO(out['direction-metrics.csv'])).query("sample=='all' and model=='mixture'")
+    fixed = fixed.set_index(['role','source']).mae_eur
+    contrast = pd.read_csv(io.StringIO(out['direction-sources.csv'])).query("role=='pole' and contrast=='Add SB to TM + EA'").iloc[0]
+    earlier = dated_entries.query("role=='pole' and status=='all'").sort_values('origin').iloc[0]
+    n.update(TabBase=fixed['pole','tm_fifa']/1000,TabFull=fixed['pole','tm_fifa_statsbomb']/1000,
+             TabGain=-contrast.estimate/1000,TabLo=-contrast.upper/1000,TabHi=-contrast.lower/1000,
+             GKSelectedK=primary.query("role=='bramka' and source=='tm_fifa_statsbomb'").mae_eur.item()/1000,
+             GKTabularK=fixed['bramka','tm_fifa_statsbomb']/1000,FirstGainK=earlier.gain_eur/1000,
+             FirstLowK=earlier.lower_eur/1000,FirstHighK=earlier.upper_eur/1000,
+             OutCoveredCarryShare=100*n['OutCoveredCarry']/n['OutCoveredN'])
     from evaluation import dated_exhibits
     out.update(dated_exhibits(root,dated_entries,dated_heads,fees,n,row,table))
     from network_comparisons import recurrent_exhibits

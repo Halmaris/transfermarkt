@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'code'))
+from study_files import input_file
+
 
 KEY = ['tm_id', 't']
 FIELDS = [
@@ -83,7 +85,7 @@ def enrich(base, panel, daily_file, out):
         raw = data['views']
         views = raw.astype('float32')
     assert days.is_unique and views.shape == (len(days), 112) and np.array_equal(raw, views, equal_nan=True)
-    schema = pd.read_csv(base/'slownik_cech.csv')
+    schema = pd.read_csv(input_file(base/'slownik_cech.csv'))
     added = pd.DataFrame({'field': FIELDS, 'group': 'wspolne', 'table': 'tm',
                           'type': ['category' if c == 'national_team_level' else 'numeric' for c in FIELDS]})
     pd.concat([schema.loc[schema.field.ne(OLD_CAPS)], added]).to_csv(out/'slownik_cech.csv', index=False)
@@ -92,7 +94,7 @@ def enrich(base, panel, daily_file, out):
         for split in ('uczacy', 'walidacyjny', 'testowy'):
             source, target = base/role/split, out/role/split
             target.mkdir(parents=True)
-            keys = pd.read_csv(source/'wynik.csv.gz', usecols=KEY, **opts)
+            keys = pd.read_csv(input_file(source/'wynik.csv.gz'), usecols=KEY, **opts)
             index = pd.MultiIndex.from_frame(keys[KEY])
             if not index.is_unique or population.intersection(index):
                 raise ValueError(f'Overlapping player dates in {role}/{split}')
@@ -104,7 +106,7 @@ def enrich(base, panel, daily_file, out):
             np.savez_compressed(target/'odslony_dzienne.npz', tm_id=keys.tm_id.to_numpy('int64'),
                                 t=keys.t.to_numpy('U10'), views=views[position])
             for name in ('wynik.csv.gz', 'mecze_statsbomb.csv.gz'):
-                (target/name).symlink_to(os.path.relpath(source/name, target))
+                (target/name).symlink_to(os.path.relpath(input_file(source/name), target))
             for variant in VARIANTS:
                 name = f'X_{variant}.csv.gz'
                 x = pd.read_csv(source/name, **opts).set_index(KEY, verify_integrity=True)

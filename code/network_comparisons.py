@@ -5,6 +5,8 @@ import pandas as pd
 import torch
 from scipy.special import ndtr
 
+from study_files import input_file
+
 from evaluation import (
     CASE, KEY, METRICS, NEW, ROLES, SOURCES, by_origin, forecast, intervals, losses, read_json,
     scores,
@@ -184,7 +186,7 @@ def compare(root,partial=False):
     studied=set(jobs())
     metrics=[];diff=[];settings=[];selection=[];bench=[]
     for role in ROLES:
-        target=pd.read_csv(root/NEW/'dane'/CASE/'zbiory'/role/'testowy/wynik.csv.gz',float_precision='round_trip').set_index(KEY).sort_index()
+        target=pd.read_csv(input_file(root/NEW/'dane'/CASE/'zbiory'/role/'testowy/wynik.csv.gz'),float_precision='round_trip').set_index(KEY).sort_index()
         unchanged=target.tm_eur_t.eq(target.tm_eur_h).to_numpy()
         for source in SOURCES:
             paths={b:root/RECURRENT_STUDY/role/source/b for b in ORDER[1:] if (role,source,b) in studied}

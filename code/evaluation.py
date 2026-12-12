@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+from study_files import input_file
+
 # Reconstruct the reported results from frozen forecasts. No model is fitted here.
 
 
@@ -23,7 +25,7 @@ SEED = 42
 
 
 def read_json(path):
-    return json.loads(path.read_text())
+    return json.loads(input_file(path).read_text())
 
 
 def losses(df, forecast):
@@ -93,7 +95,7 @@ def analyse(root, full=False):
     for case in cases:
         for role in ROLES:
             directory = e/'dane'/case/'zbiory'/role
-            splits = {s:pd.read_csv(directory/s/'wynik.csv.gz', float_precision='round_trip').set_index(KEY,verify_integrity=True).sort_index() for s in ('uczacy','walidacyjny','testowy')}
+            splits = {s:pd.read_csv(input_file(directory/s/'wynik.csv.gz'), float_precision='round_trip').set_index(KEY,verify_integrity=True).sort_index() for s in ('uczacy','walidacyjny','testowy')}
             train, val, test = splits.values()
             assert train.h.max() <= val.index.get_level_values('t').min() and val.h.max() <= test.index.get_level_values('t').min()
             changed = test.tm_eur_t.ne(test.tm_eur_h).to_numpy()
@@ -192,7 +194,7 @@ def fee_influence(fees):
         non_ties = gain[rounded.ne(0)]
         col = 'after_deletion_pooled_eur' if origin == 'pooled' else 'after_deletion_in_stratum_eur'
         deals.loc[part.index, col] = omitted
-        # All deals enter the mean and deletion analysis. Only the median conditions on non-ties.
+        # Use unrounded errors to summarise the non-tied deals in the appendix.
         lower, upper = intervals(part.tm_id, gain.to_numpy()[:, None])[0, 1:]
         summaries.append(dict(origin=origin, role=role, n=n, wins=int(rounded.gt(0).sum()),
                               ties=int(rounded.eq(0).sum()), losses=int(rounded.lt(0).sum()),
@@ -212,6 +214,7 @@ def dated_exhibits(root, entries, heads, fees, numbers, row, table):
     pooled = summary.loc[summary.origin.eq('pooled')].iloc[0]
     np.testing.assert_allclose(pooled.mean_gain_eur / 1e6, numbers['FeeGain'])
     assert pooled.ties == int(numbers['FeeTies']) and pooled.wins == int(numbers['FeeWins'])
+    numbers['FeeMedianAll'] = f'{deletions.gain_eur.median():,.0f}'
     for key, field in [('FeeMedianNonTies', 'median_non_ties_eur'), ('FeeAfterOmission', 'after_omission_eur'),
                        ('FeeMinOmission', 'min_after_omission_eur'), ('FeeMaxOmission', 'max_after_omission_eur')]:
         numbers[key] = f'{pooled[field] / 1e6:.3f}'
@@ -233,12 +236,13 @@ def dated_exhibits(root, entries, heads, fees, numbers, row, table):
                 mae = [r'\textbf{'+amount(v)+'}' if v < max(pair) else amount(v) for v in pair]
                 lines.append(row(*cells, f'{z.n:,}', *mae, interval))
         return lines
-    births = pd.read_csv(root/'Transfermarkt/raw/dcaribou/players.csv.gz', usecols=['player_id','country_of_birth']).set_index('player_id', verify_integrity=True)
+    births = (test_player_origins(root)[['tm_id', 'tm_kraj_urodzenia']].dropna()
+             .drop_duplicates().set_index('tm_id', verify_integrity=True)['tm_kraj_urodzenia'])
     birth_codes = {'Germany':'DEU', 'France':'FRA', 'Italy':'ITA'}
     fee_rows = []
     for z in pd.concat([summary.loc[summary.role.eq(role)] for role in (*ROLES, 'all')]).itertuples():
         fee_rows.append(row(names[z.role], origin_label(z.origin), f'{z.wins}/{z.ties}/{z.losses}', amount(z.mean_gain_eur),
-                            amount(z.median_non_ties_eur), amount(z.after_omission_eur), z.omitted_player + ' (' + birth_codes[births.at[z.omitted_tm_id, 'country_of_birth']] + ')'))
+                            amount(z.median_non_ties_eur), amount(z.after_omission_eur), z.omitted_player + ' (' + birth_codes[births.at[z.omitted_tm_id]] + ')'))
     return {'source-entry-by-origin.csv': entries.to_csv(index=False), 'head-by-origin.csv': heads.to_csv(index=False),
             'fee-influence-by-origin.csv': summary.to_csv(index=False), 'fee-single-deletions.csv': deletions.to_csv(index=False),
             'dated-entries.tex': table('lllrrrr', ['Role','Origin','TM entry','$n$','TM + EA','Full','Gain [95\\% CI]'],
@@ -298,10 +302,16 @@ def fee_cohort(root):
     assert d.forecast.notna().all()
     return d
 
+def test_player_origins(root):
+    folder = root / NEW / 'dane' / CASE / 'zbiory'
+    return pd.concat([pd.read_csv(folder / role / 'testowy/X_tm.csv.gz',
+                                  usecols=KEY + ['tm_kraj_urodzenia']) for role in ROLES])
+
+
 def named(root,d):
     short=d.loc[d.illustrate==1].copy()
     ids=pd.read_csv(root/'Transfermarkt/indeks/identyfikatory_pilkarzy.csv.gz',usecols=['player_id','date_of_birth_salimt','date_of_birth_dcaribou']).rename(columns={'player_id':'tm_id'})
-    origins=pd.concat([pd.read_csv(root/NEW/'dane'/CASE/'zbiory'/r/'testowy/X_tm.csv.gz',usecols=KEY+['tm_kraj_urodzenia']) for r in ROLES])
+    origins = test_player_origins(root)
     short=short.merge(ids,on='tm_id',validate='one_to_one').merge(origins,on=KEY,validate='one_to_one')
     assert len(short)==10 and short.date_of_birth_salimt.eq(short.date_of_birth_dcaribou).all()
     # Biographical checks for the table only, from the signing announcement (Ivanovic) and RTP (Fernandes).

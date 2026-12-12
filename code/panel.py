@@ -12,6 +12,8 @@ from zipfile import ZipFile
 import numpy as np
 import pandas as pd
 
+from study_files import input_file
+
 # Construct half-year player observations on common source coverage.
 
 
@@ -354,14 +356,14 @@ def write_counts(panel, out):
 
 def sprawdz_zapis(out, total):
     data = out/'zbiory'
-    dictionary = pd.read_csv(data/'slownik_cech.csv')
+    dictionary = pd.read_csv(input_file(data/'slownik_cech.csv'))
     metrics = pd.read_csv(out/'bledy_modelu_bazowego.csv').query("proba == 'wszystkie'")
     unique = set()
     for role, name in ROLES.items():
         allowed = dictionary[dictionary['group'].isin(['wspolne', role])]
         for part, part_name in SPLITS.items():
             directory = data/role/part
-            y = pd.read_csv(directory/'wynik.csv.gz').set_index(KEY, verify_integrity=True)
+            y = pd.read_csv(input_file(directory/'wynik.csv.gz')).set_index(KEY, verify_integrity=True)
             if unique.intersection(y.index):
                 raise ValueError('Klucz występuje w kilku zbiorach lub w obu grupach pozycji.')
             unique.update(y.index)
@@ -381,7 +383,7 @@ def sprawdz_zapis(out, total):
                 ids = pd.read_csv(file, usecols=KEY).set_index(KEY, verify_integrity=True)
                 if fields != KEY+expected or not ids.index.equals(y.index):
                     raise ValueError(f'Niezgodność kluczy lub wariantu źródeł w {file}')
-            matches = pd.read_csv(directory/'mecze_statsbomb.csv.gz', usecols=KEY+['match_id', 'match_date'])
+            matches = pd.read_csv(input_file(directory/'mecze_statsbomb.csv.gz'), usecols=KEY+['match_id', 'match_date'])
             if (matches.duplicated(KEY+['match_id']).any() or (matches.match_date > matches.t).any()
                     or set(matches.set_index(KEY).index.unique()) != set(y.index)):
                 raise ValueError('Niepoprawne klucze lub daty sekwencji w pliku wynikowym.')

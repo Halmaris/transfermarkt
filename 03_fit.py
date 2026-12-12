@@ -22,6 +22,8 @@ from evaluation import CASE, KEY, NEW, ROLES, SOURCES
 from model_inputs import select_masks, wczytaj_zbior
 from networks import fit_readership as dopasuj, parametry, przygotuj, wczytaj_dni
 from panel import bledy
+from study_files import input_file
+
 
 # Fit and compare the baseline candidate models by role and input set.
 
@@ -32,7 +34,7 @@ METODY = ('gam', 'catboost', 'rf', 'mlp', 'mlp_gru')
 
 
 def sha(path):
-    with path.open('rb') as stream:
+    with input_file(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
@@ -257,8 +259,11 @@ def fit(inputs, root, workers):
             print(completed.result(), flush=True)
     # Only validation losses enter the regime choice for the distributional networks.
     rows = []
-    for path in sorted(work.glob('porownanie*/[pb]*/*/*/*/parametry.json')):
-        role, source, method, mask = path.parts[-5:-1]
+    for directory in sorted(work.glob('porownanie*/[pb]*/*/*/*')):
+        path = input_file(directory/'parametry.json')
+        if not path.is_file():
+            continue
+        role, source, method, mask = directory.parts[-4:]
         params = json.loads(path.read_text())
         rows.append(dict(grupa=role, wariant=source, metoda=method, wejscie=mask,
                          badanie=CASE, proba='wszystkie', scenariusz='uzupelnione',
@@ -282,7 +287,7 @@ def score(root, out):
     panels = {}
     for role in ROLES:
         folder = root/NEW/'dane'/CASE/'zbiory'/role
-        panels[CASE, role] = {s: pd.read_csv(folder/s/'wynik.csv.gz', float_precision='round_trip')
+        panels[CASE, role] = {s: pd.read_csv(input_file(folder/s/'wynik.csv.gz'), float_precision='round_trip')
                               .set_index(KEY, verify_integrity=True).sort_index() for s in ('walidacyjny', 'testowy')}
     catalog, scores, contrasts, entry, dated = comparison(root, panels)
     pairs = [(r, label, *values) for r, group in contrasts.items() for label, values in group.items()]
@@ -305,7 +310,7 @@ if __name__ == '__main__':
     if args.workers < 1:
         parser.error('Use at least one worker.')
     if not args.score_only:
-        if not (args.inputs/'slownik_cech.csv').is_file():
+        if not input_file(args.inputs/'slownik_cech.csv').is_file():
             parser.error('Run 02_prepare.py or supply the frozen matrix directory with --inputs.')
         # The archived study is read through --score-only. New fits have their own directory.
         if (args.run/NEW/'dane/panel_cech.csv.gz').exists():

@@ -16,7 +16,7 @@ TEXT = {
     'card_labels': ['OVR', 'POT'],
     'cohort': 'Link players at the same half-year end',
     'strata': 'Forecast on 30 June and 31 December. Fit outfield players and goalkeepers separately.',
-    'variants': ['TM only', 'TM + FIFA', 'TM + StatsBomb', 'All three sources'],
+    'variants': ['Common profile', 'TM + FIFA', 'TM + StatsBomb', 'All three sources'],
     'fit': r'GAM $\cdot$ CatBoost $\cdot$ Random forest $\cdot$ MLP',
     'selection': 'Compare full and LASSO-selected tabular inputs within each model.',
     'sequence': 'Optional recurrent branches encode individual matches and daily readership.',
@@ -125,7 +125,7 @@ def source_vignettes(ax, centers, colors):
     arrow(ax,path[-2],path[-1],c,1.04,6.8)
 
 
-def overview():
+def overview(marked=False):
     from matplotlib.path import Path as VectorPath
     from matplotlib.patches import PathPatch
 
@@ -159,7 +159,7 @@ def overview():
         start = x - (len(group)*5.0+(len(group)-1)*.65)/2
         for j,src in enumerate(group):
             rect(ax,start+j*5.65,63.0,5.0,.85,source_inks[src])
-        text(ax,x,67.2,label,8.2,weight='bold',align='center')
+        text(ax,x,67.2,label,8.2,color='#AD233B' if marked and label == 'Common profile' else DARK,weight='bold',align='center')
         curve([(x,70.3),(x,74.6),(75,70.5),(75,76.0)],'#88a5a2',.68)
     dot(ax,75,76,.85,TEAL)
     text(ax,75,79.5,TEXT['fit'],11.4,TEAL,'bold','center')
@@ -189,7 +189,7 @@ def overview():
         line(ax,(x,118.4),(x+45,118.4),ink,1.0)
         text(ax,x,122.2,phase,8.65,ink,'bold')
         text(ax,x,127.5,dates,7.8,MID)
-    save(fig,'study_overview',TEXT['overview'])
+    save(fig,'study_overview_marked' if marked else 'study_overview',TEXT['overview'])
 
 
 def preprocessing():
@@ -247,4 +247,5 @@ if __name__ == '__main__':
     HERE = cli.parse_args().out
     HERE.mkdir(parents=True, exist_ok=True)
     overview()
+    overview(marked=True)
     preprocessing()

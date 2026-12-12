@@ -11,6 +11,8 @@ from scipy.optimize import linprog, minimize_scalar
 
 from evaluation import CASE, KEY, NEW, ROLES, SOURCES, forecast, intervals, losses, read_json, scores
 from interpretation import setup
+from study_files import input_file
+
 from mixtures import fit
 
 # Choose an ensemble weight while preserving the network’s zero forecasts.
@@ -103,7 +105,7 @@ def one_cell(args):
     val['ensemble'] = mix(val['sieć'].to_numpy(), average, weight)
 
     # Read test forecasts only after fixing the validation weight.
-    test = pd.read_csv(data / role / 'testowy/wynik.csv.gz', float_precision='round_trip').set_index(KEY).sort_index()
+    test = pd.read_csv(input_file(data / role / 'testowy/wynik.csv.gz'), float_precision='round_trip').set_index(KEY).sort_index()
     test = test[['h','tm_eur_t','tm_eur_h','y']].copy()
     assert val.h.max() <= test.index.get_level_values('t').min() and val.index.intersection(test.index).empty
     net = pd.read_csv(net_dir / 'forecasts.csv.gz', float_precision='round_trip').set_index(KEY).sort_index()

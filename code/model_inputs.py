@@ -16,6 +16,8 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from threadpoolctl import threadpool_limits
 
 from panel import ROLES, VARIANTS
+from study_files import input_file
+
 
 # Load model inputs and tune on the chronological validation split.
 
@@ -38,14 +40,14 @@ def wczytaj_zbior(folder, grupa, wariant, zbior, sekwencje=False, *, folder_sele
     """Align predictors, outcomes and optional sequences by player and date."""
     root = Path(folder)
     directory = root/grupa/zbior
-    dtypes = pd.read_csv(root/'slownik_cech.csv')
+    dtypes = pd.read_csv(input_file(root/'slownik_cech.csv'))
     cats = dtypes.loc[dtypes['type'].eq('category') & dtypes['table'].ne('sekwencja_statsbomb'), 'field']
     # Keep literal league and country codes. Empty fields are missing.
     opts = {'keep_default_na': False, 'na_values': ['']}
     x = pd.read_csv(directory/f'X_{wariant}.csv.gz', dtype=dict.fromkeys(cats, 'string'), **opts).set_index(KEYS, verify_integrity=True)
     for field in x.columns.difference(cats):
         x[field] = pd.to_numeric(x[field], errors='raise').astype('float64')
-    target = pd.read_csv(directory/'wynik.csv.gz', **opts).set_index(KEYS, verify_integrity=True)
+    target = pd.read_csv(input_file(directory/'wynik.csv.gz'), **opts).set_index(KEYS, verify_integrity=True)
     if not x.index.equals(target.index):
         raise ValueError('Różna kolejność obserwacji w danych i w wyniku.')
     if folder_selekcji is not None:
@@ -56,7 +58,7 @@ def wczytaj_zbior(folder, grupa, wariant, zbior, sekwencje=False, *, folder_sele
     if sekwencje:
         if 'statsbomb' not in wariant:
             raise ValueError('Ten wariant nie obejmuje meczów StatsBomb.')
-        seq = pd.read_csv(directory/'mecze_statsbomb.csv.gz', **opts).set_index(KEYS)
+        seq = pd.read_csv(input_file(directory/'mecze_statsbomb.csv.gz'), **opts).set_index(KEYS)
     return x, target, seq
 
 
