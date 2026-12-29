@@ -5,6 +5,46 @@ suppressPackageStartupMessages({
   library(ggplot2)
 })
 
+# Retain the same display and units when regenerating from public aggregates.
+scouting_labels <- c(random = 'Random', age = 'Youngest first', tm = 'TM', tm_fifa = 'TM + EA',
+                     tm_statsbomb = 'TM + SB', tm_fifa_statsbomb = 'TM + EA + SB')
+
+scouting_table <- function(df) {
+  key <- names(scouting_labels)
+  labels <- unname(scouting_labels)
+  d <- df %>% filter(origin == 'pooled', budget == 20, band == 'all')
+  stopifnot(nrow(d) == 36, !anyDuplicated(d[c('role', 'threshold', 'rule')]),
+            all(abs(d$precision - d$hits/d$k) < 1e-10), all(abs(d$recall - d$hits/d$positives) < 1e-10),
+            all(abs(d$lift - d$hits/d$expected) < 1e-10))
+  row <- function(x) paste0(paste(x, collapse = ' & '), ' \\\\')
+  head <- c('\\begin{tabular*}{\\linewidth}{@{\\extracolsep{\\fill}}ll*{9}{r}@{}}', '\\toprule',
+            row(c('\\theadspan{Role}', '\\theadspan{Ranking}', '\\multicolumn{3}{c}{Any increase}',
+                  '\\multicolumn{3}{c}{At least 25\\%}', '\\multicolumn{3}{c}{At least 50\\%}')),
+            '\\cmidrule(lr){3-5}\\cmidrule(lr){6-8}\\cmidrule(l){9-11}',
+            row(c('', '', rep(c('P $\\uparrow$', 'R $\\uparrow$', 'Lift $\\uparrow$'),3))), '\\midrule')
+  block <- function(group, label) {
+    part <- d %>% filter(role == group) %>% group_by(threshold) %>%
+      mutate(best = hits == max(hits)) %>% ungroup()
+    heading <- paste0('\\multirow[c]{', length(key), '}{*}{', label, '}')
+    lines <- vapply(seq_along(key), function(j) {
+      z <- part %>% filter(rule == key[j]) %>% arrange(threshold)
+      values <- cbind(sprintf('%.1f', 100*z$precision), sprintf('%.1f', 100*z$recall), sprintf('%.2f', z$lift))
+      mask <- matrix(z$best, nrow = 3, ncol = 3)
+      values[mask] <- paste0('\\textbf{', values[mask], '}')
+      row(c(if (j == 1) heading else '', labels[j], as.vector(t(values))))
+    }, character(1))
+    lines
+  }
+  count <- function(x) format(unique(x), big.mark = ',', scientific = FALSE, trim = TRUE)
+  sizes <- function(group) {
+    part <- d %>% filter(role == group)
+    paste(count(part$k), 'of', count(part$n))
+  }
+  note <- paste0('\\par\\smallskip\\raggedright Shortlisted player--dates: ', sizes('pole'),
+                 ' outfield and ', sizes('bramka'), ' goalkeeper observations.')
+  c(head, block('pole','Outfield'), '\\midrule', block('bramka','GK'), '\\bottomrule', '\\end{tabular*}', note)
+}
+
 draw_manuscript_figures <- function(folder) {
   previous <- setwd(folder)
   on.exit(setwd(previous))
@@ -141,6 +181,39 @@ draw_manuscript_figures <- function(folder) {
       coord_fixed() + theme(panel.spacing.x = grid::unit(4, 'mm')) + labs(x = 'Mean predicted probability', y = 'Observed proportion')
     save_tex(p, 'calibration', 2.68)
   }
+  if (file.exists('scouting-counts.csv')) {
+    df <- read_plot('scouting-counts')
+    writeLines(scouting_table(df), 'scouting.tex')
+    rules <- names(scouting_labels)
+    titles <- c('Any increase', 'At least 25\\%', 'At least 50\\%')
+    panels <- paste0('(', letters[1:6], ') ', rep(c('Outfield', 'GK'), each = 3), ' / ', titles)
+    curve <- df %>% filter(origin == 'pooled', band == 'all', rule %in% rules) %>%
+      mutate(panel = factor(3 * (role == 'bramka') + match(threshold, c(0,25,50)), 1:6, panels),
+             model = factor(rule, rules, unname(scouting_labels)))
+    stopifnot(nrow(curve) == 360, all(table(curve$panel, curve$model) == 10),
+              !anyDuplicated(curve[c('panel','model','budget')]), all(curve$budget > 0), all(curve$recall > 0 & curve$recall <= 1))
+    # Stagger the symbols across budgets so that close rankings remain visible.
+    markers <- curve %>% filter(model != 'Random', (budget / 5 - as.integer(model) + 1) %% 5 == 0)
+    p <- ggplot(curve, aes(budget, 100*recall, colour = model, linetype = model)) +
+      geom_vline(xintercept = 20, linewidth = .3, colour = '#B2C2D0') +
+      geom_line(linewidth = .47) +
+      geom_point(data = markers, aes(shape = model), size = 1.65, stroke = .45, fill = 'white',
+                 show.legend = TRUE, na.rm = TRUE) +
+      facet_wrap(~panel, ncol = 3) +
+      scale_colour_manual(values = c('#738294','#4A5263','#7D49A2',orange,'#00816B',blue)) +
+      scale_linetype_manual(values = c('dotted','longdash','42','solid','22','solid')) +
+      scale_shape_manual(values = c(NA, 15, 23, 17, 24, 16), limits = levels(curve$model)) +
+      guides(colour = guide_legend(nrow = 2, byrow = TRUE), shape = guide_legend(nrow = 2, byrow = TRUE),
+             linetype = guide_legend(nrow = 2, byrow = TRUE)) +
+      scale_x_log10(breaks = c(5,10,20,30,50), labels = c('5','10','20','30','50'),
+                    expand = expansion(mult = c(.035,.045))) +
+      scale_y_log10(limits = c(NA,100), breaks = c(5,10,20,50,100), labels = c('5','10','20','50','100'),
+                    expand = expansion(mult = .02)) +
+      labs(x = 'Share of players reviewed (\\%)', y = 'Share of qualifying increases found (\\%)') +
+      theme(panel.spacing = grid::unit(3.2, 'mm'), strip.text = element_text(size = 7.4),
+            legend.text = element_text(size = 7.2), legend.key.width = grid::unit(6, 'mm'))
+    save_tex(p, 'scouting-gains', 4.0)
+  }
   if (file.exists('learning.csv')) {
     d <- read_plot('learning') %>% mutate(panel=role_panels(role))
     best <- d %>% filter(split=='Validation') %>% group_by(panel) %>% slice_min(log_mae,n=1,with_ties=FALSE)
@@ -164,6 +237,8 @@ reproduce_comparison <- function(args) {
     files <- file.path(args[1], paste0(c('primary-scores', 'primary-validation', 'source-contrasts',
                                         'source-by-entry', 'source-entry-by-origin'), '.csv'))
     stopifnot(all(file.exists(files)), all(file.copy(files, folder)))
+    scout <- list.files(args[1], pattern = '^scouting-.*[.]csv$', full.names = TRUE)
+    if (length(scout)) stopifnot(all(file.copy(scout, folder)))
     plot_dir <- file.path(args[1], 'figures_tables')
   }
   dir.create(plot_dir, showWarnings = FALSE, recursive = TRUE)
@@ -261,6 +336,10 @@ reproduce_comparison <- function(args) {
   # Compile the manuscript's vector figures on the same numerical inputs.
   Sys.setenv(SOURCE_DATE_EPOCH = '946684800', FORCE_SOURCE_DATE = '1')
   draw_manuscript_figures(folder)
+  if (file.exists(file.path(folder, 'scouting.tex'))) {
+    files <- file.path(folder, c('scouting.tex','scouting-counts.csv','scouting-contrasts.csv','scouting-overlap.csv','scouting-union.csv'))
+    stopifnot(all(file.copy(files, plot_dir, overwrite = TRUE)))
+  }
   pdfs <- list.files(folder, pattern = '[.]pdf$', full.names = TRUE)
   stopifnot(length(pdfs) > 0, all(file.copy(pdfs, plot_dir, overwrite = TRUE)))
   message('Tables and figures written to ', plot_dir)

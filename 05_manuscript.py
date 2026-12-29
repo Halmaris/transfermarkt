@@ -25,19 +25,21 @@ from interpretation import GROUPS, IMPORTANCE_REPEATS, family
 
 # Render audited R/ggplot2 data through tikzDevice and pdfLaTeX.
 
-NAMES=('sources','horizons','importance','fee-scatter','local-shap','learning','calibration')
+NAMES=('sources','horizons','importance','fee-scatter','local-shap','learning','calibration','scouting-gains')
 
 def statistical_figures(out):
     here=Path(__file__).resolve().parent
     with TemporaryDirectory() as tmp:
         folder=Path(tmp)
-        for key in ('source-contrasts','horizons','importance','fee-points','local-shap','learning','calibration'):
+        for key in ('source-contrasts','horizons','importance','fee-points','local-shap','learning','calibration','scouting-counts'):
             (folder/(key+'.csv')).write_text(out[key+'.csv'])
         env=os.environ.copy()
         env.update(PATH='/Library/TeX/texbin:'+env['PATH'],SOURCE_DATE_EPOCH='946684800',FORCE_SOURCE_DATE='1')
         p=subprocess.run(['Rscript','--vanilla',str(here/'04_tables_figures.R'),'--manuscript-plots',tmp],env=env,capture_output=True,text=True,cwd=tmp)
         if p.returncode:raise RuntimeError((p.stdout+p.stderr)[-4500:])
-        return {key+'.pdf':(folder/(key+'.pdf')).read_bytes() for key in NAMES}
+        figures = {key+'.pdf': (folder/(key+'.pdf')).read_bytes() for key in NAMES}
+        figures['scouting.tex'] = (folder/'scouting.tex').read_text()
+        return figures
 
 
 # Generate the literature, fitted-model, interpretation and transfer exhibits.
@@ -95,18 +97,20 @@ def literature(row):
     studies = [
         ('muller2017', 'TM, WhoScored, web attention', '845 fees, test', 'Fee, EUR m', '3.36', '6.00', '---', '---'),
         ('alasadi2022', 'FIFA', '17,980 players', 'Game value', '---', '1.64', '0.950', '---'),
-        ('aydemir2022', 'TM, Wyscout, Google Trends', '317 fees, test', 'Upper fee band, EUR m', '---', '8.65', '---', '---'),
+        ('aydemir2022', 'TM, Wyscout, Google Trends', '317 of 3,317 test fees', 'Upper fee band, EUR m', '---', '8.65', '---', '---'),
         ('poli2022', 'CIES transfer records', '409 fees per test fold', 'Log fee', '---', '---', r'$0.828$--$0.875^{a}$', '---'),
         ('yang2024', 'TM, price index', '4,149 pre-pandemic fees', 'Log real fee', '---', '0.86', '0.670', '---'),
         ('baouan2025', 'TM, Wyscout', '1,227--4,112 players per role', 'Future log TM level', '---', '---', r'$0.528$--$0.615^{b}$', '---'),
-        ('vanarem2025', 'SciSports', '413,177 player--dates', 'Annual value change, EUR m', r'$\approx 0.44$', r'$\approx 1.7$', '---', '---'),
+        ('vanarem2025', 'SciSports', '413,177 player--dates', 'Annual value change, EUR~m', r'$\approx 0.44$', r'$\approx 1.7$', '---', '---'),
         ('fotache2026', 'TM, FBref', '14,211 player--seasons', r'TM level, $\sqrt{\text{EUR m}}$', '---', '0.9636', '0.733', '---'),
         ('li2026', 'TM, FIFA, FBref', '831 transfers', 'Log fee in GBP', '---', '0.717', '0.695', '---'),
         ('wang2026', 'TM, Opta, StatsBomb', '3,709 records, test', 'Future TM level, EUR m', '1.67', '2.94', '0.949', '8.73')]
-    rows = [row(r'\citet{' + key + r'} (\citeyear{' + key + '})', *cells) for key, *cells in studies]
-    return '\n'.join([r'\setlength{\tabcolsep}{2pt}', r'\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.20cm}>{\raggedright\arraybackslash}p{1.94cm}>{\raggedright\arraybackslash}p{2.43cm}>{\raggedright\arraybackslash}Xrrrr@{}}', r'\toprule',
-        row('Study', 'Sources', 'Sample', 'Target / scale', 'MAE', 'RMSE', r'$R^2$', 'MAPE'), r'\midrule', *rows, r'\bottomrule', r'\end{tabularx}',
-        r'\par\smallskip\raggedright\scriptsize EUR m = millions of euros. GBP = pounds sterling. A dash denotes an unlisted score. $^{a}$Adjusted $R^2$ across five test folds. $^{b}$Random forest across eight roles in the authors\textquotesingle{} open manuscript, Table~2. Approximate errors are read from van Arem et al., Figure~8. The separate software benchmark of \citet{regalado2026} uses 476,306 eligible valuation pairs (test log-change MAE 0.1970, $R^2=0.205$).']) + '\n'
+    rows = [row(r'\citet{' + key + r'} (\begin{NoHyper}\citeyear{' + key + r'}\end{NoHyper})', *cells) for key, *cells in studies]
+    return '\n'.join([r'\fontsize{7.5}{9.3}\selectfont\setlength{\tabcolsep}{2pt}',
+        r'\renewcommand{\tabularxcolumn}[1]{m{#1}}',
+        r'\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}m{1.94cm}>{\raggedright\arraybackslash}m{2.18cm}>{\raggedright\arraybackslash}Xrrrr@{}}', r'\toprule',
+        row('Study', 'Sources', 'Sample', 'Target / scale', 'MAE', 'RMSE', r'$R^2$', 'MAPE'), r'\midrule', '\n\\midrule[0.22pt]\n'.join(rows), r'\bottomrule', r'\end{tabularx}',
+        r'\par\smallskip\raggedright EUR m = millions of euros. GBP = pounds sterling. A dash denotes an unlisted score. $^{a}$Adjusted $R^2$ across five test folds. $^{b}$Random forest across eight roles in the authors\textquotesingle{} open manuscript, Table~2. Approximate errors are read from van Arem et al., Figure~8. The separate software benchmark of \citet{regalado2026} uses 476,306 eligible valuation pairs (test log-change MAE 0.1970, $R^2=0.205$).']) + '\n'
 
 
 def extended(root,fees,shortlist,n,row,table,vector,labels,models,validation_by_model):
@@ -210,14 +214,13 @@ def extended(root,fees,shortlist,n,row,table,vector,labels,models,validation_by_
         group=chosen_profiles.xs(role)
         score=scores.loc[role].loc[group.index]
         np.testing.assert_array_equal(group.regime,score.wejscie)
-        comparison.append(row(r'\multicolumn{6}{@{}l}{\itshape '+('Outfield' if role=='pole' else 'Goalkeepers')+'}'))
         for method in ('gam','catboost','rf','mlp','mlp_gru','mlp_gru_mecze_odslony'):
             z=group.loc[method]
             size=z.parameters if method.startswith('mlp') else z['size']
             err=score.loc[method,'mae_eur']
             amount=f'{err/1e6:.3f}'
-            comparison.append(row(models[method],'L' if z.regime=='lasso' else 'F',f'{size:,.0f}',f'{z.fit_s:.3f}',f'{1000*z.predict_s:.3f}',r'\textbf{'+amount+'}' if err==score.mae_eur.min() else amount))
-    out['model-profiles.tex']=table('lcrrrr',['Model','Inputs','Size','Fit (s)','Predict (ms)',r'MAE $\downarrow$'],comparison)
+            comparison.append(row('Outfield' if role=='pole' else 'GK',models[method],'L' if z.regime=='lasso' else 'F',f'{size:,.0f}',f'{z.fit_s:.3f}',f'{1000*z.predict_s:.3f}',r'\textbf{'+amount+'}' if err==score.mae_eur.min() else amount))
+    out['model-profiles.tex']=table('llcrrrr',['Role','Model','Inputs','Size','Fit (s)','Predict (ms)',r'MAE $\downarrow$'],comparison)
     from evaluation import named
     ex=named(root,fees)
     n['PreDiff']=int(fees.tm_pre_eur.ne(fees.tm_eur_t).sum())
@@ -311,7 +314,25 @@ def row(*cells):
     return ' & '.join(map(str,cells)) + r' \\'
 
 
+def role_rows(rows):
+    """Centre each role label over its rows and separate the groups."""
+    groups = {}
+    for line in rows:
+        role, _, cells = line.partition(' & ')
+        groups.setdefault(role, []).append(cells)
+    result = []
+    for role, group in groups.items():
+        if result:
+            result.append(r'\midrule')
+        label = rf'\multirow[c]{{{len(group)}}}{{*}}{{{role}}}' if len(group) > 1 else role
+        for i, cells in enumerate(group):
+            result.append((label if i == 0 else '') + ' & ' + cells)
+    return result
+
+
 def table(alignment,header,rows):
+    if header[0] == 'Role':
+        rows = role_rows(rows)
     return '\n'.join([r'\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}'+alignment+'@{}}',r'\toprule',row(*header),r'\midrule',*rows,r'\bottomrule',r'\end{tabular*}'])+'\n'
 
 
@@ -469,9 +490,6 @@ def robustness(root, out, n):
     cal = frames['calibration']
     fields, history = [], []
     for role, prefix, label in [('pole', 'Out', 'Outfield'), ('bramka','GK','GK')]:
-        if fields:
-            fields.append(r'\addlinespace')
-            history.append(r'\addlinespace')
         data = seeds.loc[seeds.role.eq(role)].pivot(index='seed', columns='source', values='mae_eur')
         values = 100*(1-data.tm_fifa_statsbomb/data.tm_fifa)
         n[prefix+'SeedWins'] = int((values > 0).sum())
@@ -496,11 +514,10 @@ def robustness(root, out, n):
         for source in SOURCES:
             p = prob.loc[(role,source)]
             a = data[source]/1000
-            tag = label if source=='tm' else ''
             def best(v, flag):
                 return r'\textbf{'+v+'}' if flag else v
             win = p.brier == prob.loc[role].brier.min()
-            fields.append(row(tag, LABELS[source], best(f'{p.brier:.3f}',win), best(f'{100*p.skill:.2f}',win),
+            fields.append(row(label, LABELS[source], best(f'{p.brier:.3f}',win), best(f'{100*p.skill:.2f}',win),
                               *[f'{100*p["coverage"+str(h)]:.1f}' for h in (50,80,95)],
                               f'{a.mean():.1f} $\\pm$ {a.std():.1f}', f'{a.min():.1f}--{a.max():.1f}'))
             cells = []
@@ -509,13 +526,55 @@ def robustness(root, out, n):
                 for val in pair:
                     shown = f'{val:,.1f}' if val < 10000 else f'{val:,.0f}'
                     cells.append(best(shown, val==min(pair)))
-            history.append(row(tag, LABELS[source], *cells))
+            history.append(row(label, LABELS[source], *cells))
     out['probability.tex'] = table('llrrrrrrr', ['Role','Inputs',r'BS $\downarrow$',r'Skill $\uparrow$',r'PI50',r'PI80',r'PI95',r'MAE $\pm$ SD','Range'], fields)
     out['rolling.tex'] = table('llrrrr',['Role','Inputs',r'Scalar $\downarrow$',r'Mixture $\downarrow$',r'Scalar (B) $\downarrow$',r'Mixture (B) $\downarrow$'],history)
     extreme = roll.loc[roll.max_share.idxmax()]
     assert (extreme.role,extreme.source,extreme.origin,extreme.model)==('pole','tm_statsbomb','2022-12-31','mixture')
     n.update(ExtremeDate='December '+extreme.origin[:4], ExtremeShare=f'{100*extreme.max_share:.3f}',
              ExtremeRaw=f'{extreme.mae_eur/1e9:.2f}', ExtremeBound=f'{extreme.bounded_mae/1e3:.1f}')
+
+
+def scouting(root, out, n):
+    """Derive shortlist metrics from the same validation winners as the main table."""
+    script = Path(__file__).resolve().with_name('03_scouting.R')
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder/'primary-scores.csv').write_text(out['primary-scores.csv'])
+        subprocess.run(['Rscript', '--vanilla', str(script), str(root), tmp], check=True)
+        for name in ['scouting-counts.csv', 'scouting-contrasts.csv', 'scouting-overlap.csv', 'scouting-union.csv']:
+            out[name] = (folder/name).read_text()
+    scouting_numbers(out, n)
+
+
+def scouting_numbers(out, n):
+    """Use unrounded counts for every figure quoted in the scouting section."""
+    rows = pd.read_csv(io.StringIO(out['scouting-counts.csv']))
+    ci = pd.read_csv(io.StringIO(out['scouting-contrasts.csv']))
+    d = rows.query("origin == 'pooled' and budget == 20")
+    overlap = pd.read_csv(io.StringIO(out['scouting-overlap.csv']))
+    z = overlap.query("role == 'pole' and threshold == 50 and origin == 'pooled' and reference == 'tm_fifa' and rule == 'tm_fifa_statsbomb'").iloc[0]
+    n.update(ScoutRetained=int(z.retained), ScoutNew=int(z.gained), ScoutLost=int(z.lost),
+             ScoutMissed=int(z.missed), ScoutReplaced=int(z.replaced))
+    n.update(ScoutBudget=20, ScoutMin=int(rows.budget.min()), ScoutMax=int(rows.budget.max()),
+             ScoutModerate=25, ScoutLarge=50)
+    for pct, label in [(0,'Any'), (25,'Mid'), (50,'High')]:
+        z = d.query("role == 'pole' and band == 'all' and threshold == @pct").set_index('rule')
+        all_sources = z.loc['tm_fifa_statsbomb']
+        gain = ci.query("role == 'pole' and threshold == @pct and reference == 'tm_fifa' and rule == 'tm_fifa_statsbomb'").iloc[0]
+        n['Scout'+label+'Extra'] = int(all_sources.hits - z.loc['tm_fifa'].hits)
+        for key, col in [('Gain','gain_pp'), ('Low','low_pp'), ('High','high_pp')]:
+            n['Scout'+label+key] = f'{gain[col]:.2f}'
+        if pct == 50:
+            n.update(ScoutHits=int(all_sources.hits), ScoutTotal=int(all_sources.positives),
+                     ScoutSlots=int(all_sources.k), ScoutRecall=100*all_sources.recall,
+                     ScoutAgeExtra=int(all_sources.hits-z.loc['age'].hits))
+    bands = d.query("role == 'pole' and band == 'stratified' and threshold == 50").set_index('rule')
+    n['ScoutBandHits'] = int(bands.loc['tm_fifa_statsbomb','hits'])
+    n['ScoutBandExtra'] = int(bands.loc['tm_fifa_statsbomb','hits'] - bands.loc['tm_fifa','hits'])
+    gk = d.query("role == 'bramka' and band == 'all' and threshold == 50").set_index('rule')
+    n.update(ScoutGkTotal=int(gk.loc['tm_fifa','positives']), ScoutGkHits=int(gk.loc['tm_fifa','hits']),
+             ScoutGkFull=int(gk.loc['tm_fifa_statsbomb','hits']))
 
 
 def build(root, full):
@@ -602,8 +661,7 @@ def build(root, full):
             errors = [value.base_mae, value.full_mae]
             amounts = [r'\textbf{'+f'{e/1e6:.3f}'+'}' if e==min(errors) else f'{e/1e6:.3f}' for e in errors]
             interval = f'{value.gain_pct:.2f} [{value.lower:.2f}, {value.upper:.2f}]'
-            value_table.append(row(ROLE[role] if band=='All' else '', band, f'{value.n:,.0f}', f'{value.players:,.0f}', *amounts, interval))
-        if role==ROLES[0]: value_table.append(r'\addlinespace')
+            value_table.append(row('Outfield' if role=='pole' else 'GK', band, f'{value.n:,.0f}', f'{value.players:,.0f}', *amounts, interval))
     out['value-sensitivity.tex'] = table('llrrrrr',['Role','Start (EUR m)','$n$','Players',r'TM + EA $\downarrow$',r'+ SB $\downarrow$',r'Gain (\%) $\uparrow$ [CI]'],value_table)
     high = value_groups.loc['bramka','above']
     n.update(GKHighRows=int(high.n), GKHighPlayers=int(high.players),
@@ -630,14 +688,12 @@ def build(root, full):
     for role in ROLES:
         part=primary.loc[primary.role.eq(role)]
         minima=part[METRICS[:3]].min().to_numpy()
-        lines.append(r'\multicolumn{5}{@{}l}{\itshape '+ROLE[role]+r'} \\')
         for z in part.itertuples():
             model=names[z.model]+(' (L)' if z.mask=='lasso' else ' (F)') if z.source!='persistence' else '---'
             values=(z.mae_eur,z.rmse_eur,z.mape_proc)
             cells=(f'{values[0]/1e6:.3f}',f'{values[1]/1e6:.3f}',f'{values[2]:.2f}')
-            lines.append(row(LABELS[z.source],model,*[r'\textbf{'+a+'}' if x==mn else a for a,x,mn in zip(cells,values,minima)]))
-        lines.append(r'\addlinespace')
-    out['scores.tex']=table('llrrr',['Inputs','Selected model',r'MAE $\downarrow$',r'RMSE $\downarrow$',r'MAPE $\downarrow$'],lines[:-1])
+            lines.append(row('Outfield' if role=='pole' else 'GK',LABELS[z.source],model,*[r'\textbf{'+a+'}' if x==mn else a for a,x,mn in zip(cells,values,minima)]))
+    out['scores.tex']=table('lllrrr',['Role','Inputs','Selected model',r'MAE $\downarrow$',r'RMSE $\downarrow$',r'MAPE $\downarrow$'],lines)
     # Select each family's regime by validation loss among all-source fits.
     family = seen.query('badanie==@CASE and wariant=="tm_fifa_statsbomb"').copy()
     family['priority']=family.wejscie.ne('pelne').astype(int)
@@ -674,20 +730,24 @@ def build(root, full):
         for v,(est,lo,hi) in zip(SOURCES,vals):
             cells=[f'{x/1e3:.1f}' if abs(x)>.05 else '0.0' for x in (est,lo,hi)]
             if lo>0 or hi<0:cells[0]=r'\textbf{'+cells[0]+'}'
-            lines.append(row(ROLE[role] if v=='tm' else '',LABELS[v],*cells))
-        lines.append(r'\addlinespace')
-    out['internationals.tex']=table('llrrr',['Group','Inputs',r'$\Delta$MAE $\downarrow$','Lower limit','Upper limit'],lines[:-1])
-    scenarios={'polrocze_tm':'Original injuries, six months',CASE:'Augmented injuries, six months','polrocze_urazy_historia':'Augmented injuries and revision count, six months','rok_tm':'Original injuries, one year','rok_urazy':'Augmented injuries, one year'}
-    lines=[]
-    for case,label in scenarios.items():
-        cells=[]
-        for role in ROLES:
-            value=s[case,role,SOURCES[-1],'wszystkie'][0]
-            horizon_min=min(s[c,role,SOURCES[-1],'wszystkie'][0] for c in scenarios if c.split('_')[0]==case.split('_')[0])
-            cell=f'{value/1e6:.3f}'
-            cells.append(r'\textbf{'+cell+'}' if value==horizon_min else cell)
-        lines.append(row(label,*cells))
-    out['sensitivity.tex']=table('lrr',['History and horizon',r'Outfield $\downarrow$',r'Goalkeepers $\downarrow$'],lines)
+            lines.append(row('Outfield' if role=='pole' else 'GK',LABELS[v],*cells))
+    out['internationals.tex']=table('llrrr',['Role','Inputs',r'$\Delta$MAE $\downarrow$','Lower limit','Upper limit'],lines)
+    # In each horizon, compare the same injury histories within each role.
+    horizons = [('polrocze_tm', CASE, 'polrocze_urazy_historia'), ('rok_tm', 'rok_urazy')]
+    header = [row(r'\theadspan{Role}', r'\multicolumn{3}{c}{Six months $\downarrow$}', r'\multicolumn{2}{c}{One year $\downarrow$}'),
+              r'\cmidrule(lr){2-4}\cmidrule(l){5-6}',
+              row('', 'Original', 'Augmented', 'Augmented + revision count', 'Original', 'Augmented')]
+    lines = []
+    for role in ROLES:
+        cells = []
+        for cases in horizons:
+            values = [s[case,role,SOURCES[-1],'wszystkie'][0] for case in cases]
+            for value in values:
+                cell = f'{value/1e6:.3f}'
+                cells.append(r'\textbf{'+cell+'}' if value == min(values) else cell)
+        lines.append(row('Outfield' if role=='pole' else 'GK', *cells))
+    out['sensitivity.tex'] = '\n'.join([r'\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}',
+                                        r'\toprule', *header, r'\midrule', *role_rows(lines), r'\bottomrule', r'\end{tabular*}'])+'\n'
     examples=pd.read_csv(root/'Eksperyment_100/transfery/rozszerzone_100/przyklady.csv')
     n['PreWins']=int(((fees.tm_pre_eur-fees.fee_eur).abs()-(fees.forecast-fees.fee_eur).abs()).round(2).gt(0).sum())
     n['FeeModel']=(fees.forecast-fees.fee_eur).abs().mean()/1e6
@@ -732,8 +792,7 @@ def build(root, full):
     out.update(dated_exhibits(root,dated_entries,dated_heads,fees,n,row,table))
     from network_comparisons import recurrent_exhibits
     out.update(recurrent_exhibits(root,n,row,table,LABELS))
-    from ensembles import exhibits as ensemble_exhibits
-    out.update(ensemble_exhibits(root,n,row,LABELS))
+    scouting(root, out, n)
     out['search.tex']=search_table(code)
     robustness(root, out, n)
     out['numbers.tex']=''.join(r'\newcommand{\val'+key+'}{'+(value if isinstance(value,str) else f'{value:.2f}' if key in ('FeeGain','FeeModel','FeeLow','FeeHigh','FeeBase') else f'{value:.1f}' if isinstance(value,(float,np.floating)) else f'{value:,}')+'}\n' for key,value in n.items())
@@ -766,7 +825,7 @@ if __name__=='__main__':
     parser.add_argument('--root',type=Path,required=True)
     parser.add_argument('--check',action='store_true',help='Verify all archived scores, exact table contents and rendered figures.')
     parser.add_argument('--out', required=True, type=Path)
-    parser.add_argument('--refresh', choices=['explanations', 'ensembles', 'threshold'],
+    parser.add_argument('--refresh', choices=['explanations', 'threshold'],
                         help='Recompute a supporting analysis from the saved private study before rendering.')
     args=parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -780,14 +839,6 @@ if __name__=='__main__':
     elif args.refresh == 'threshold':
         from network_comparisons import validation_predictions
         validation_predictions(args.root, args.root/'MLP_prog_zerowania')
-    elif args.refresh == 'ensembles':
-        from ensembles import fit_equal_ensemble, compare
-        fit_equal_ensemble(args.root, args.root/'Ensemble_z_zachowaniem_zera')
-        summary, predictions = compare(args.root)
-        dest = args.root/'Ensemble_cztery_wagi'
-        dest.mkdir(parents=True, exist_ok=True)
-        summary.to_csv(dest/'wyniki.csv', index=False)
-        predictions.to_csv(dest/'prognozy.csv.gz', index=False)
     outputs,checks=build(args.root,args.check)
     for name,value in outputs.items():
         data=value if isinstance(value,bytes) else value.encode()

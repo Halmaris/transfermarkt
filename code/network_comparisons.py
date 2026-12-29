@@ -117,8 +117,7 @@ def tabular_exhibits(root,cohorts,selected,n,row,table,labels):
                 cells[j]=r'\textbf{'+cells[j]+'}'
             dat=difference[['delta_MAE_EUR','lower','upper']].to_numpy(dtype=float)/1000
             name='Outfield' if role=='pole' else 'GK'
-            body.append(row(name if source==SOURCES[0] else '',labels[source],*cells,f'{dat[0]:+.1f} [{dat[1]:+.1f}, {dat[2]:+.1f}]'))
-        if role==ROLES[0]:body.append(r'\addlinespace')
+            body.append(row(name,labels[source],*cells,f'{dat[0]:+.1f} [{dat[1]:+.1f}, {dat[2]:+.1f}]'))
 
     optima=pd.DataFrame(settings)
     n['DirectionSelected']=int(optima.would_select_mixture.sum())
@@ -245,7 +244,7 @@ def recurrent_exhibits(root,n,row,table,labels):
     n['RecurrentWins']=int(w.branch.ne('tabular').sum())
     body=[]
     for role in ROLES:
-        for i,source in enumerate(SOURCES):
+        for source in SOURCES:
             data=m.query('role==@role and source==@source and sample=="all"').set_index('branch')
             cols=[]
             for b in ORDER:
@@ -254,8 +253,7 @@ def recurrent_exhibits(root,n,row,table,labels):
                 v=data.loc[b]
                 price=f'{v.mae_eur/1000:,.1f}'
                 cols.append(r'\textbf{'+price+'}' if v.selected else price)
-            body.append(row(('Outfield' if role=='pole' else 'GK') if i==0 else '',labels[source],*cols))
-        if role==ROLES[0]:body.append(r'\addlinespace')
+            body.append(row('Outfield' if role=='pole' else 'GK',labels[source],*cols))
     for role,tag in zip(ROLES,['Out','GK']):
         winner=w[(w.role==role)&(w.source==SOURCES[-1])]
         n[tag+'RecurrentName']=NAMES[winner.iloc[0].branch].lower()
@@ -330,7 +328,10 @@ def threshold_exhibits(root, cohorts, row, labels):
     assert set(val.groupby(['role','source']).groups) == {(r,s) for r in ROLES for s in SOURCES}
     records, comparisons, lines = [], [], []
     for role in ROLES:
-        lines.append(row(r'\multicolumn{11}{@{}l}{\itshape '+('Outfield' if role=='pole' else 'Goalkeepers')+'}'))
+        if role != ROLES[0]:
+            lines.append(r'\midrule')
+        label = 'Outfield' if role == 'pole' else 'GK'
+        heading = rf'\multirow[c]{{{len(SOURCES)}}}{{*}}{{{label}}}'
         test = cohorts[CASE,role]['testowy']
         target = cohorts[CASE,role]['walidacyjny']
         assert target.h.max() <= test.index.get_level_values('t').min()
@@ -362,17 +363,16 @@ def threshold_exhibits(root, cohorts, row, labels):
             for other,(est,lo,hi) in zip(('scalar','mixture'),intervals(test.index.get_level_values('tm_id'),d)):
                 comparisons.append(dict(role=role,source=source,reference=other,threshold_minus_reference_mae=est,
                                         lower_eur=lo,upper_eur=hi))
-            cells = [labels[source], f'{tau:.4f}']
+            cells = [heading if source == SOURCES[0] else '', labels[source], f'{tau:.4f}']
             for j in range(3):
                 for value in metrics[:,j]:
                     s = f'{value/1e6:.3f}' if j<2 else f'{value:.2f}'
                     cells.append(r'\textbf{'+s+'}' if value==metrics[:,j].min() else s)
             lines.append(row(*cells))
-        lines.append(r'\addlinespace')
-    grouped = [r'\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lr*{9}{r}@{}}', r'\toprule',
-               row(r'\theadspan{Inputs}',r'\theadspan{$\tau$}',r'\multicolumn{3}{c}{MAE $\downarrow$}',
+    grouped = [r'\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llr*{9}{r}@{}}', r'\toprule',
+               row(r'\theadspan{Role}',r'\theadspan{Inputs}',r'\theadspan{$\tau$}',r'\multicolumn{3}{c}{MAE $\downarrow$}',
                    r'\multicolumn{3}{c}{RMSE $\downarrow$}',r'\multicolumn{3}{c}{MAPE $\downarrow$}'),
-               r'\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}',
-               row('','',*(['MLP','Thr.','Mix.']*3)),r'\midrule',*lines[:-1],r'\bottomrule',r'\end{tabular*}']
+               r'\cmidrule(lr){4-6}\cmidrule(lr){7-9}\cmidrule(lr){10-12}',
+               row('','','',*(['MLP','Thr.','Mix.']*3)),r'\midrule',*lines,r'\bottomrule',r'\end{tabular*}']
     return {'threshold.tex':'\n'.join(grouped)+'\n','threshold-metrics.csv':pd.DataFrame(records).to_csv(index=False),
             'threshold-contrasts.csv':pd.DataFrame(comparisons).to_csv(index=False)}
