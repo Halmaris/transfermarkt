@@ -110,7 +110,7 @@ def literature(row):
         r'\renewcommand{\tabularxcolumn}[1]{m{#1}}',
         r'\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}m{1.94cm}>{\raggedright\arraybackslash}m{2.18cm}>{\raggedright\arraybackslash}Xrrrr@{}}', r'\toprule',
         row('Study', 'Sources', 'Sample', 'Target / scale', 'MAE', 'RMSE', r'$R^2$', 'MAPE'), r'\midrule', '\n\\midrule[0.22pt]\n'.join(rows), r'\bottomrule', r'\end{tabularx}',
-        r'\par\smallskip\raggedright EUR m = millions of euros. GBP = pounds sterling. A dash denotes an unlisted score. $^{a}$Adjusted $R^2$ across five test folds. $^{b}$Random forest across eight roles in the authors\textquotesingle{} open manuscript, Table~2. Approximate errors are read from van Arem et al., Figure~8. The separate software benchmark of \citet{regalado2026} uses 476,306 eligible valuation pairs (test log-change MAE 0.1970, $R^2=0.205$).']) + '\n'
+        r'\par\smallskip\raggedright CIES = International Centre for Sports Studies. EUR m = millions of euros. GBP = pounds sterling. A dash denotes an unlisted score. $^{a}$Adjusted $R^2$ across five test folds. $^{b}$Random forest across eight roles in the authors\textquotesingle{} open manuscript, Table~2. Approximate errors are read from van Arem et al., Figure~8. The separate software benchmark of \citet{regalado2026} uses 476,306 eligible valuation pairs (test log-change MAE 0.1970, $R^2=0.205$).']) + '\n'
 
 
 def extended(root,fees,shortlist,n,row,table,vector,labels,models,validation_by_model):
@@ -218,9 +218,9 @@ def extended(root,fees,shortlist,n,row,table,vector,labels,models,validation_by_
             z=group.loc[method]
             size=z.parameters if method.startswith('mlp') else z['size']
             err=score.loc[method,'mae_eur']
-            amount=f'{err/1e6:.3f}'
-            comparison.append(row('Outfield' if role=='pole' else 'GK',models[method],'L' if z.regime=='lasso' else 'F',f'{size:,.0f}',f'{z.fit_s:.3f}',f'{1000*z.predict_s:.3f}',r'\textbf{'+amount+'}' if err==score.mae_eur.min() else amount))
-    out['model-profiles.tex']=table('llcrrrr',['Role','Model','Inputs','Size','Fit (s)','Predict (ms)',r'MAE $\downarrow$'],comparison)
+            comparison.append(dict(role=role, model=models[method], inputs='lasso' if z.regime=='lasso' else 'full',
+                                   size=int(size), fit_s=z.fit_s, predict_ms=1000*z.predict_s, mae_eur=err))
+    out['model-profiles.csv'] = pd.DataFrame(comparison).to_csv(index=False)
     from evaluation import named
     ex=named(root,fees)
     n['PreDiff']=int(fees.tm_pre_eur.ne(fees.tm_eur_t).sum())
@@ -713,7 +713,8 @@ def build(root, full):
     out['source-contrasts.csv']=pd.DataFrame([(role,label,*v) for role,d in ci.items() for label,v in d.items()],columns=['role','contrast','estimate_EUR','lower_EUR','upper_EUR']).to_csv(index=False)
     out['horizons.pdf'],hor=horizon(series)
     out['horizons.csv']=hor.to_csv(index=False)
-    lines=[]
+    # Additional comparisons are reported in the public results archive.
+    caps = []
     for role in ROLES:
         test=c[CASE,role]['testowy']
         g=pairs.query("badanie==@CASE and wybor=='globalny' and proba=='wszystkie' and grupa==@role").set_index('wariant')
@@ -727,27 +728,18 @@ def build(root, full):
             ds.append(loss[1]-loss[0])
         vals=intervals(test.index.get_level_values('tm_id'),np.column_stack(ds))
         np.testing.assert_allclose(vals,g.loc[list(SOURCES),['delta_mae_eur','dol_95_mae_eur','gora_95_mae_eur']],rtol=1e-8,atol=.00001)
-        for v,(est,lo,hi) in zip(SOURCES,vals):
-            cells=[f'{x/1e3:.1f}' if abs(x)>.05 else '0.0' for x in (est,lo,hi)]
-            if lo>0 or hi<0:cells[0]=r'\textbf{'+cells[0]+'}'
-            lines.append(row('Outfield' if role=='pole' else 'GK',LABELS[v],*cells))
-    out['internationals.tex']=table('llrrr',['Role','Inputs',r'$\Delta$MAE $\downarrow$','Lower limit','Upper limit'],lines)
-    # In each horizon, compare the same injury histories within each role.
-    horizons = [('polrocze_tm', CASE, 'polrocze_urazy_historia'), ('rok_tm', 'rok_urazy')]
-    header = [row(r'\theadspan{Role}', r'\multicolumn{3}{c}{Six months $\downarrow$}', r'\multicolumn{2}{c}{One year $\downarrow$}'),
-              r'\cmidrule(lr){2-4}\cmidrule(l){5-6}',
-              row('', 'Original', 'Augmented', 'Augmented + revision count', 'Original', 'Augmented')]
-    lines = []
-    for role in ROLES:
-        cells = []
-        for cases in horizons:
-            values = [s[case,role,SOURCES[-1],'wszystkie'][0] for case in cases]
-            for value in values:
-                cell = f'{value/1e6:.3f}'
-                cells.append(r'\textbf{'+cell+'}' if value == min(values) else cell)
-        lines.append(row('Outfield' if role=='pole' else 'GK', *cells))
-    out['sensitivity.tex'] = '\n'.join([r'\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}',
-                                        r'\toprule', *header, r'\midrule', *role_rows(lines), r'\bottomrule', r'\end{tabular*}'])+'\n'
+        for source, (estimate, lo, hi) in zip(SOURCES, vals):
+            caps.append(dict(role=role, source=source, delta_mae_eur=estimate, lower_eur=lo, upper_eur=hi))
+    out['international-coverage.csv'] = pd.DataFrame(caps).to_csv(index=False)
+
+    # Compare histories within each role and forecast horizon using all three sources.
+    scenarios = [('polrocze_tm', 6, 'original', False), (CASE, 6, 'augmented', False),
+                 ('polrocze_urazy_historia', 6, 'augmented', True),
+                 ('rok_tm', 12, 'original', False), ('rok_urazy', 12, 'augmented', False)]
+    histories = [dict(role=role, months=months, injuries=injuries, revision_count=count,
+                      mae_eur=s[case,role,SOURCES[-1],'wszystkie'][0])
+                 for role in ROLES for case, months, injuries, count in scenarios]
+    out['injury-history.csv'] = pd.DataFrame(histories).to_csv(index=False)
     examples=pd.read_csv(root/'Eksperyment_100/transfery/rozszerzone_100/przyklady.csv')
     n['PreWins']=int(((fees.tm_pre_eur-fees.fee_eur).abs()-(fees.forecast-fees.fee_eur).abs()).round(2).gt(0).sum())
     n['FeeModel']=(fees.forecast-fees.fee_eur).abs().mean()/1e6

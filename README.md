@@ -92,6 +92,64 @@ Rank within role and forecast origin. For any rise use the predicted probability
 - `scouting-overlap.csv` counts retained, lost, newly found and missed increases for each pair of rankings at 20%. The net change is gained minus lost.
 - `scouting-union.csv` is a supplementary workload check. It combines either the two TM + EA lists with and without events or all four lists. Compare `union_hits` with `matched_*` at the same enlarged list size by date. At the original 20% capacity, `fixed_hits` ranks players by their best rank across the constituent lists, then mean rank and numeric ID. Compare it with `fixed_*`. These exploratory rules do not change the validation winners.
 
+## Additional results
+
+These three tables use the original model comparison. Expand each table to view the results. The [aggregate archive](results/published.zip) stores the errors and interval limits in euros at full precision. Running step 04 without arguments copies the three CSV files to `results/reproduced/`. Step 05 regenerates them from the archived study. In the CSVs, `pole` denotes outfield players and `bramka` denotes goalkeepers.
+
+<details>
+<summary>Model size, fitting time and prediction time</summary>
+
+The three-source models use full (F) or LASSO-selected (L) inputs. Size counts GAM coefficients, tree leaves or neural weights. Single-threaded timings on an Arm-based Mac use prepared inputs and exclude feature extraction, LASSO and hyperparameter search. GAM fitting includes design construction. Neural prediction times are medians of five passes over the test set. Bold marks the lowest six-month MAE per role before rounding. See `model-profiles.csv`.
+
+| Role | Model | Inputs | Size | Fit (s) | Predict (ms) | MAE (€m) ↓ |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Outfield | GAM | F | 2,165 | 1.858 | 2.363 | 0.835 |
+| Outfield | CatBoost | F | 57,278 | 39.679 | 38.289 | 0.787 |
+| Outfield | Random forest | F | 273,741 | 27.288 | 272.939 | 0.788 |
+| Outfield | MLP | L | 22,257 | 1.962 | 9.351 | 0.726 |
+| Outfield | MLP + matches | L | 13,489 | 10.512 | 122.922 | **0.719** |
+| Outfield | MLP + both GRUs | L | 19,697 | 26.714 | 403.440 | 0.725 |
+| Goalkeepers | GAM | L | 46 | 0.012 | 0.015 | 0.442 |
+| Goalkeepers | CatBoost | F | 18,534 | 3.463 | 4.909 | 0.484 |
+| Goalkeepers | Random forest | F | 52,909 | 1.063 | 22.834 | 0.433 |
+| Goalkeepers | MLP | F | 13,997 | 0.115 | 1.053 | 0.457 |
+| Goalkeepers | MLP + matches | L | 11,009 | 0.945 | 12.714 | 0.436 |
+| Goalkeepers | MLP + both GRUs | L | 21,217 | 7.670 | 64.310 | **0.433** |
+
+</details>
+
+<details>
+<summary>International match coverage</summary>
+
+The change in six-month MAE compares separate counts of competitive and friendly senior appearances over the previous 365 days with the original count from senior tournament finals. Negative differences favour broader coverage. Intervals use 2,000 paired player bootstrap samples. See `international-coverage.csv`.
+
+| Role | Inputs | ΔMAE (€k) ↓ | Lower 95% limit | Upper 95% limit |
+| --- | --- | ---: | ---: | ---: |
+| Outfield | TM | 0.0 | -11.8 | 11.4 |
+| Outfield | TM + EA | 1.7 | -12.2 | 13.4 |
+| Outfield | TM + SB | 0.0 | 0.0 | 0.0 |
+| Outfield | TM + EA + SB | 0.0 | 0.0 | 0.0 |
+| Goalkeepers | TM | 11.9 | -7.0 | 33.6 |
+| Goalkeepers | TM + EA | -22.2 | -48.8 | 1.7 |
+| Goalkeepers | TM + SB | 7.1 | -15.2 | 28.8 |
+| Goalkeepers | TM + EA + SB | 1.1 | -20.1 | 19.5 |
+
+</details>
+
+<details>
+<summary>Injury history and prior valuation changes</summary>
+
+Test MAE in millions of euros for the three-source models. Augmentation adds verified injury reports to the Transfermarkt history. The final column also includes the count of earlier valuation changes. The dash identifies a configuration outside the annual comparison. Bold marks the lowest error per role and horizon. See `injury-history.csv`.
+
+| Role | Horizon | Original injuries | Augmented injuries | Augmented + revision count |
+| --- | --- | ---: | ---: | ---: |
+| Outfield | 6 months | **0.723** | 0.726 | 0.732 |
+| Outfield | 12 months | 1.353 | **1.285** | — |
+| Goalkeepers | 6 months | 0.433 | 0.457 | **0.428** |
+| Goalkeepers | 12 months | 0.759 | **0.756** | — |
+
+</details>
+
 ## Bootstrap reproducibility
 
 Each comparison restarts at seed 42 with 2,000 draws. Players are sorted by numeric ID. Within each analysis population, sampling draws as many players as there are distinct IDs, with replacement. Both forecasts and all eligible dates for a sampled player stay together. Sample totals are divided by the resampled observation count for differences and by the resampled reference loss for percentage gains. The limits are the 2.5th and 97.5th percentiles with linear interpolation. Python uses NumPy `default_rng` (PCG64). The R valuation-band, league and input-range checks use `set.seed(42)` and `sample.int` (Mersenne-Twister, rejection sampling). No individual bootstrap draws are distributed. Seed and code specify the draws, but recalculating the intervals also requires the underlying paired errors and player groups.

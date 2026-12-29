@@ -242,6 +242,11 @@ reproduce_comparison <- function(args) {
     plot_dir <- file.path(args[1], 'figures_tables')
   }
   dir.create(plot_dir, showWarnings = FALSE, recursive = TRUE)
+  # Online-only comparisons belong to the archived study.
+  if (!length(args)) {
+    extra <- c('model-profiles.csv', 'international-coverage.csv', 'injury-history.csv')
+    stopifnot(all(file.copy(file.path(folder, extra), plot_dir, overwrite = TRUE)))
+  }
   entries <- read.csv(file.path(folder, 'source-by-entry.csv'))
   scores <- read.csv(file.path(folder, 'primary-scores.csv'))
   # Recover winners from validation alone and check each scored configuration.
