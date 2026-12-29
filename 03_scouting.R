@@ -32,7 +32,18 @@ read_panel <- function(group) {
       tail_prob <- if (pct == 0) 1 else plnorm(log1p(pct/100), pred$mu_up, pred$sigma_up, lower.tail = FALSE)
       pred[[paste0(fit$source, '_', pct)]] <- pred$p_up * tail_prob
     }
-    pred <- pred %>% select(tm_id, t, h, tm_eur_t, tm_eur_h, starts_with('tm_') & ends_with(c('_0','_25','_50')))
+    # Match the scalar MLP to the selected mixture's mask and recurrent inputs.
+    method <- c(tabular = 'mlp', matches = 'mlp_gru', views = 'mlp_gru_odslony',
+                both = 'mlp_gru_mecze_odslony')[[branch]]
+    series <- if (endsWith(method, 'odslony')) 'porownanie_gru_odslon' else 'porownanie'
+    scalar <- read.csv(file.path(root, 'Eksperyment_tm_kadra365_100', 'polrocze_urazy',
+                                 series, group, fit$source, method, fit$mask, 'prognozy_test.csv.gz'))
+    keys <- c('tm_id', 't', 'h', 'tm_eur_t', 'tm_eur_h')
+    stopifnot(nrow(scalar) == fit$n, all(is.finite(scalar$y_hat)), all(is.finite(pred$y_hat)),
+              all(abs(scalar$eur_hat / (scalar$tm_eur_t * exp(scalar$y_hat)) - 1) < 1e-6))
+    pred <- pred %>% select(all_of(keys), median = y_hat, starts_with('tm_') & ends_with(c('_0','_25','_50'))) %>%
+      inner_join(scalar %>% select(all_of(keys), scalar = y_hat), by = keys, relationship = 'one-to-one') %>%
+      rename_with(~ paste0(fit$source, '_', .x), c(median, scalar))
     df <- inner_join(df, pred, by = intersect(names(df), names(pred)), relationship = 'one-to-one')
     stopifnot(nrow(df) == fit$n, !anyNA(df))
   }
@@ -41,11 +52,11 @@ read_panel <- function(group) {
 }
 
 # Build a separate list at every origin. Exact ties use the smaller numeric player ID.
-rankings <- function(df, pct) {
-  x <- df[c('age', paste0(rules[-1], '_', pct))]
+rankings <- function(df, pct, x = NULL) {
+  if (is.null(x)) x <- setNames(df[c('age', paste0(rules[-1], '_', pct))], rules)
   # Compare original amounts to retain exact 25% and 50% increases.
   hit <- if (pct == 0) df$tm_eur_h > df$tm_eur_t else 100 * df$tm_eur_h >= (100 + pct) * df$tm_eur_t
-  ord <- lapply(x, function(score) order(-score, df$tm_id)) %>% setNames(rules)
+  ord <- lapply(x, function(score) order(-score, df$tm_id)) %>% setNames(names(x))
   list(ord = ord, hit = hit)
 }
 
@@ -91,7 +102,7 @@ resample_lists <- function(df, by_date, ranks, draws = 2000) {
       }, numeric(1))
       c(k = k, hits)
     }) %>% Reduce(f = '+')
-    total[rules] / total[['k']]
+    total[names(ranks[[1]]$ord)] / total[['k']]
   })
 }
 
@@ -124,8 +135,7 @@ union_list <- function(r, date, sources) {
              as.list(setNames(at_cost(k), paste0('fixed_', rules[-1]))))
 }
 
-summarise_role <- function(group) {
-  df <- read_panel(group)
+summarise_role <- function(df, group) {
   by_date <- split(seq_len(nrow(df)), df$t)
   stopifnot(length(by_date) == 2, !anyNA(df$band))
   lapply(thresholds, function(pct) {
@@ -165,8 +175,92 @@ summarise_role <- function(group) {
   })
 }
 
-all_results <- c(summarise_role('pole'), summarise_role('bramka'))
-for (name in c('counts','contrasts','overlap','union')) {
+# Compare point forecasts and probabilities using the same inputs and sequence branches.
+score_names <- c('scalar', 'median', 'up', 'tail')
+score_key <- function(source, score) paste(source, score, sep = ':')
+
+score_lists <- function(df, pct) {
+  scores <- list('baseline:age' = df$age)
+  for (s in rules[-1]) {
+    fields <- paste0(s, '_', c('scalar', 'median', 0, pct))
+    scores[score_key(s, score_names)] <- lapply(fields, function(x) df[[x]])
+  }
+  ranking <- rankings(df, pct, scores)
+  ranking$scores <- scores
+  ranking
+}
+
+# Fractional hits average uniformly over ties at the last available place.
+rank_counts <- function(r, date) {
+  n <- length(r$hit)
+  k <- round(n * budgets / 100)
+  random <- k * mean(r$hit)
+  one_rule <- function(key) {
+    i <- r$ord[[key]]
+    z <- -r$scores[[key]][i]
+    hits <- c(0, cumsum(r$hit[i]))
+    before <- findInterval(z[k], z, left.open = TRUE)
+    end <- findInterval(z[k], z)
+    average <- hits[before + 1] + (k - before) * (hits[end + 1] - hits[before + 1]) / (end - before)
+    data.frame(key, hits = hits[k + 1], tie_mean_hits = average)
+  }
+  lapply(names(r$ord), one_rule) %>% bind_rows() %>%
+    bind_rows(data.frame(key = 'baseline:random', hits = random, tie_mean_hits = random)) %>%
+    mutate(origin = date, budget = rep(budgets, length.out = n()), n = .env$n,
+           k = rep(k, length.out = n()), positives = sum(r$hit), expected = rep(random, length.out = n()))
+}
+
+rank_comparison <- function(df, group, scope, pct) {
+  by_date <- split(seq_len(nrow(df)), df$t)
+  ranks <- lapply(by_date, function(i) score_lists(df[i, ], pct))
+  counts <- lapply(names(ranks), function(d) rank_counts(ranks[[d]], d)) %>% bind_rows()
+  pooled <- counts %>% group_by(key, budget) %>%
+    summarise(across(c(n, k, positives, hits, tie_mean_hits, expected), sum), .groups = 'drop') %>%
+    mutate(origin = 'pooled')
+  point <- pooled %>% filter(budget == 20)
+  precision <- setNames(point$hits / point$k, point$key)
+  boot <- resample_lists(df, by_date, ranks)
+  # Hold the network fixed across its three scores. Compare data sources using tail probabilities.
+  pairs <- lapply(rules[-1], function(s) {
+    others <- if (pct == 0) c('scalar', 'median') else c('scalar', 'median', 'up')
+    data.frame(reference = score_key(s, others), rule = score_key(s, 'tail'))
+  }) %>% bind_rows()
+  between <- combn(score_key(rules[-1], 'tail'), 2)
+  pairs <- bind_rows(pairs, data.frame(reference = between[1, ], rule = between[2, ]))
+  delta <- 100 * (boot[pairs$rule, ] - boot[pairs$reference, ])
+  limits <- t(apply(delta, 1, quantile, probs = c(.025, .975)))
+  contrasts <- pairs %>% mutate(role = group, sample = scope, threshold = pct, budget = 20,
+    gain_pp = 100 * (precision[rule] - precision[reference]), low_pp = limits[,1],
+    high_pp = limits[,2], draws = ncol(boot), .before = 1)
+  outcomes <- bind_rows(counts, pooled) %>%
+    tidyr::separate(key, c('source','score'), sep = ':') %>%
+    mutate(role = group, sample = scope, threshold = pct, precision = hits/k,
+           recall = hits/positives, lift = hits/expected, .before = 1) %>%
+    select(role, sample, threshold, origin, budget, source, score, n, k, positives,
+           hits, tie_mean_hits, expected, precision, recall, lift)
+  list(rankings = outcomes, 'rank-contrasts' = contrasts)
+}
+
+# Restrict first, then rebuild each date's shortlist in the audited leagues.
+compare_samples <- function(group) {
+  df <- read_panel(group)
+  panels <- list(all = df)
+  # Step 05 passes the same private membership used for league-level MAE.
+  if (length(args) == 3) {
+    membership <- read.csv(args[3]) %>% filter(role == group)
+    df <- inner_join(df, membership, by = c('tm_id','t'), relationship = 'one-to-one')
+    stopifnot(nrow(df) == nrow(panels$all), all(df$every_club %in% 0:1))
+    panels$every_club <- df %>% filter(every_club == 1)
+  }
+  out <- summarise_role(panels$all, group)
+  for (scope in names(panels)) for (pct in thresholds) {
+    out[[length(out) + 1]] <- rank_comparison(panels[[scope]], group, scope, pct)
+  }
+  out
+}
+
+all_results <- c(compare_samples('pole'), compare_samples('bramka'))
+for (name in c('counts','contrasts','overlap','union','rankings','rank-contrasts')) {
   df <- bind_rows(lapply(all_results, '[[', name))
   stopifnot(!anyNA(df), all(is.finite(as.matrix(select(df, where(is.numeric))))))
   write.csv(df, file.path(folder, paste0('scouting-', name, '.csv')), row.names = FALSE)

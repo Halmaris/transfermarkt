@@ -45,6 +45,45 @@ scouting_table <- function(df) {
   c(head, block('pole','Outfield'), '\\midrule', block('bramka','GK'), '\\bottomrule', '\\end{tabular*}', note)
 }
 
+# Compare the four scores on identical three-source lists, separately by role.
+rank_table <- function(counts, contrasts) {
+  d <- counts %>% filter(source == 'tm_fifa_statsbomb', origin == 'pooled', budget == 20) %>%
+    select(role, sample, threshold, k, score, hits) %>%
+    pivot_wider(names_from = score, values_from = hits)
+  ci <- contrasts %>% filter(reference == 'tm_fifa_statsbomb:scalar', rule == 'tm_fifa_statsbomb:tail') %>%
+    select(role, sample, threshold, gain_pp, low_pp, high_pp)
+  d <- d %>% left_join(ci, by = c('role', 'sample', 'threshold'), relationship = 'one-to-one') %>%
+    arrange(role, sample, threshold)
+  stopifnot(!anyNA(d), all(abs(d$gain_pp - 100*(d$tail - d$scalar)/d$k) < 1e-10))
+  row <- function(x) paste0(paste(x, collapse = ' & '), ' \\\\')
+  span <- function(n, text) paste0('\\multirow[c]{', n, '}{*}{', text, '}')
+  number <- function(x) format(x, big.mark = ',', scientific = FALSE, trim = TRUE)
+  block <- function(group, label) {
+    part <- d %>% filter(role == group)
+    rows <- character()
+    for (i in seq_len(nrow(part))) {
+      v <- part[i, ]
+      start <- v$threshold == 0
+      if (start && i > 1) rows <- c(rows, '\\cmidrule(l){2-9}')
+      h <- c(v$scalar, v$median, v$up, v$tail)
+      hits <- number(h)
+      hits[h == max(h)] <- paste0('\\textbf{', hits[h == max(h)], '}')
+      if (start) hits[4] <- '---'
+      delta <- sprintf('$%+.2f$ [$%.2f$, $%.2f$]', v$gain_pp, v$low_pp, v$high_pp)
+      rows <- c(rows, row(c(if (i == 1) span(nrow(part), label) else '',
+                            if (start) span(3, if (v$sample == 'all') 'All' else 'Covered') else '',
+                            if (start) span(3, number(v$k)) else '',
+                            if (start) 'Any' else paste0('$\\geq ', v$threshold, '\\%$'), hits, delta)))
+    }
+    rows
+  }
+  c('\\begin{tabular*}{\\linewidth}{@{\\extracolsep{\\fill}}llrlrrrrr@{}}', '\\toprule',
+    row(c('Role', 'Leagues', 'Places', 'Rise', 'Scalar $\\uparrow$', 'Median $\\uparrow$',
+          '$p_+ \\uparrow$', 'Target $\\uparrow$', '$\\Delta$ precision [95\\% CI] $\\uparrow$')),
+    '\\midrule', block('pole', 'Outfield'), '\\midrule', block('bramka', 'GK'),
+    '\\bottomrule', '\\end{tabular*}')
+}
+
 draw_manuscript_figures <- function(folder) {
   previous <- setwd(folder)
   on.exit(setwd(previous))
@@ -184,6 +223,10 @@ draw_manuscript_figures <- function(folder) {
   if (file.exists('scouting-counts.csv')) {
     df <- read_plot('scouting-counts')
     writeLines(scouting_table(df), 'scouting.tex')
+    if (file.exists('scouting-rankings.csv')) {
+      ranks <- rank_table(read_plot('scouting-rankings'), read_plot('scouting-rank-contrasts'))
+      writeLines(ranks, 'scouting-rankings.tex')
+    }
     rules <- names(scouting_labels)
     titles <- c('Any increase', 'At least 25\\%', 'At least 50\\%')
     panels <- paste0('(', letters[1:6], ') ', rep(c('Outfield', 'GK'), each = 3), ' / ', titles)
@@ -342,7 +385,7 @@ reproduce_comparison <- function(args) {
   Sys.setenv(SOURCE_DATE_EPOCH = '946684800', FORCE_SOURCE_DATE = '1')
   draw_manuscript_figures(folder)
   if (file.exists(file.path(folder, 'scouting.tex'))) {
-    files <- file.path(folder, c('scouting.tex','scouting-counts.csv','scouting-contrasts.csv','scouting-overlap.csv','scouting-union.csv'))
+    files <- list.files(folder, pattern = '^scouting(-[a-z-]+)?[.](tex|csv)$', full.names = TRUE)
     stopifnot(all(file.copy(files, plot_dir, overwrite = TRUE)))
   }
   pdfs <- list.files(folder, pattern = '[.]pdf$', full.names = TRUE)

@@ -133,4 +133,4 @@ def coverage_exhibits(root, errors, catalog, cohorts, numbers):
                     numbers[key+suffix]=f'{r[col]:.2f}'
     return {'league-rounds.csv':rounds.sort_values(['league','t']).to_csv(index=False),
             'league-entries.csv':counts.to_csv(index=False),'league-sensitivity.csv':summary.to_csv(index=False),
-            'original-source-comparison.csv':pd.DataFrame(old).to_csv(index=False)}
+            'original-source-comparison.csv':pd.DataFrame(old).to_csv(index=False)}, pairs[['role', *KEY, 'every_club']]

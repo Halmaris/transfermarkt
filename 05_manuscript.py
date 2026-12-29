@@ -31,14 +31,15 @@ def statistical_figures(out):
     here=Path(__file__).resolve().parent
     with TemporaryDirectory() as tmp:
         folder=Path(tmp)
-        for key in ('source-contrasts','horizons','importance','fee-points','local-shap','learning','calibration','scouting-counts'):
+        for key in ('source-contrasts','horizons','importance','fee-points','local-shap','learning','calibration','scouting-counts','scouting-rankings','scouting-rank-contrasts'):
             (folder/(key+'.csv')).write_text(out[key+'.csv'])
         env=os.environ.copy()
         env.update(PATH='/Library/TeX/texbin:'+env['PATH'],SOURCE_DATE_EPOCH='946684800',FORCE_SOURCE_DATE='1')
         p=subprocess.run(['Rscript','--vanilla',str(here/'04_tables_figures.R'),'--manuscript-plots',tmp],env=env,capture_output=True,text=True,cwd=tmp)
         if p.returncode:raise RuntimeError((p.stdout+p.stderr)[-4500:])
         figures = {key+'.pdf': (folder/(key+'.pdf')).read_bytes() for key in NAMES}
-        figures['scouting.tex'] = (folder/'scouting.tex').read_text()
+        for name in ('scouting.tex', 'scouting-rankings.tex'):
+            figures[name] = (folder/name).read_text()
         return figures
 
 
@@ -535,14 +536,17 @@ def robustness(root, out, n):
              ExtremeRaw=f'{extreme.mae_eur/1e9:.2f}', ExtremeBound=f'{extreme.bounded_mae/1e3:.1f}')
 
 
-def scouting(root, out, n):
+def scouting(root, out, n, membership):
     """Derive shortlist metrics from the same validation winners as the main table."""
     script = Path(__file__).resolve().with_name('03_scouting.R')
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         (folder/'primary-scores.csv').write_text(out['primary-scores.csv'])
-        subprocess.run(['Rscript', '--vanilla', str(script), str(root), tmp], check=True)
-        for name in ['scouting-counts.csv', 'scouting-contrasts.csv', 'scouting-overlap.csv', 'scouting-union.csv']:
+        # Individual league flags are temporary and stay out of public results.
+        membership.to_csv(folder/'membership.csv', index=False)
+        subprocess.run(['Rscript', '--vanilla', str(script), str(root), tmp, str(folder/'membership.csv')], check=True)
+        for name in ['scouting-counts.csv', 'scouting-contrasts.csv', 'scouting-overlap.csv', 'scouting-union.csv',
+                     'scouting-rankings.csv', 'scouting-rank-contrasts.csv']:
             out[name] = (folder/name).read_text()
     scouting_numbers(out, n)
 
@@ -575,6 +579,39 @@ def scouting_numbers(out, n):
     gk = d.query("role == 'bramka' and band == 'all' and threshold == 50").set_index('rule')
     n.update(ScoutGkTotal=int(gk.loc['tm_fifa','positives']), ScoutGkHits=int(gk.loc['tm_fifa','hits']),
              ScoutGkFull=int(gk.loc['tm_fifa_statsbomb','hits']))
+
+    # The effect of changing the ranking rule differs from adding a data source.
+    ranks = pd.read_csv(io.StringIO(out['scouting-rankings.csv']))
+    ci_rank = pd.read_csv(io.StringIO(out['scouting-rank-contrasts.csv']))
+    pool = ranks.query("origin == 'pooled' and threshold == 50")
+    small = pool.query("role == 'pole' and sample == 'all' and source == 'tm_fifa_statsbomb' and score == 'tail'").set_index('budget')
+    n.update(ScoutTightHits=int(small.at[5,'hits']), ScoutTightK=int(small.at[5,'k']),
+             ScoutTightP=100*small.at[5,'precision'], ScoutTightLift=f"{small.at[5,'lift']:.2f}",
+             ScoutMiddleBudget=10, ScoutMiddleP=100*small.at[10,'precision'],
+             ScoutWideP=100*small.at[20,'precision'])
+    panel = pool.query('budget == 20').set_index(['role','sample','source','score'])
+    full = 'tm_fifa_statsbomb'
+    for role, tag in [('pole','Out'), ('bramka','GK')]:
+        for sample, suffix in [('all',''), ('every_club','Covered')]:
+            key = 'Rank'+tag+suffix
+            current = panel.loc[role, sample, full, 'tail']
+            n[key+'Precision'] = 100*current.precision
+            n[key+'Recall'] = 100*current.recall
+            n[key+'Positive'] = int(current.positives)
+            n[key+'Ties'] = float(panel.at[(role, sample, full, 'median'),'tie_mean_hits'])
+            for label, src, score in [('Scalar',full,'scalar'), ('Up',full,'up'), ('Events','tm_fifa','tail')]:
+                n[key+label+'Hits'] = int(current.hits - panel.at[(role, sample, src, score),'hits'])
+    pairs = ci_rank.query('threshold == 50').set_index(['role','sample','reference','rule'])
+    for tag, role, sample, ref, rule in [
+            ('Up','pole','all',full+':up',full+':tail'),
+            ('EA','pole','all','tm_statsbomb:tail',full+':tail'),
+            ('FirstEA','pole','all','tm:tail','tm_fifa:tail'),
+            ('FirstSB','pole','all','tm:tail','tm_statsbomb:tail'),
+            ('Covered','pole','every_club','tm_fifa:tail',full+':tail'),
+            ('CoveredGK','bramka','every_club','tm_fifa:tail',full+':tail')]:
+        gain = pairs.loc[role, sample, ref, rule]
+        for name, col in [('Gain','gain_pp'), ('Low','low_pp'), ('High','high_pp')]:
+            n['Rank'+tag+name] = f'{gain[col]:.2f}'
 
 
 def build(root, full):
@@ -641,7 +678,8 @@ def build(root, full):
     value_rows = []
     catalog, primary, ci, entries, dated_entries = comparison(root, c, value_rows)
     from league_coverage import coverage_exhibits
-    out.update(coverage_exhibits(root, pd.concat(value_rows), catalog, c, n))
+    coverage, membership = coverage_exhibits(root, pd.concat(value_rows), catalog, c, n)
+    out.update(coverage)
     # Keep individual losses in memory and publish aggregate results.
     script = Path(__file__).resolve().with_name('04_tables_figures.R')
     result = subprocess.run(['Rscript', '--vanilla', str(script), '--value-sensitivity', str(DRAWS), str(SEED)],
@@ -784,7 +822,7 @@ def build(root, full):
     out.update(dated_exhibits(root,dated_entries,dated_heads,fees,n,row,table))
     from network_comparisons import recurrent_exhibits
     out.update(recurrent_exhibits(root,n,row,table,LABELS))
-    scouting(root, out, n)
+    scouting(root, out, n, membership)
     out['search.tex']=search_table(code)
     robustness(root, out, n)
     out['numbers.tex']=''.join(r'\newcommand{\val'+key+'}{'+(value if isinstance(value,str) else f'{value:.2f}' if key in ('FeeGain','FeeModel','FeeLow','FeeHigh','FeeBase') else f'{value:.1f}' if isinstance(value,(float,np.floating)) else f'{value:,}')+'}\n' for key,value in n.items())
