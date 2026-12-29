@@ -110,6 +110,20 @@ draw_manuscript_figures <- function(folder) {
     print(p)
     dev.off()
     lines <- readLines(path, warn = FALSE)
+    # Attach the licensed face crop to the plotted label, leaving its data point visible.
+    if (name == 'scouting-youth' && file.exists('diomande.jpg')) {
+      i <- grep('Diomand.*[(]4[)]', lines)
+      stopifnot(length(i) == 1)
+      anchor <- sub('.* at (\\([0-9., ]+\\)) .*', '\\1', lines[i])
+      lines[i] <- sub('{Diomand', '{\\hspace*{31pt}Diomand', lines[i], fixed = TRUE)
+      face <- c(paste0('\\begin{scope}[shift={', anchor, '},shift={(8.7,2.3)}]'),
+                '\\fill[white] (0,0) circle (10.7pt);',
+                '\\begin{scope}\\clip (0,0) circle (9.3pt);',
+                '\\node[inner sep=0pt] at (0,0) {\\includegraphics[viewport=134 534 228 628,clip,width=19.4pt]{diomande.jpg}};',
+                '\\end{scope}\\draw[draw=drawColor,line width=.55pt] (0,0) circle (9.7pt);',
+                '\\end{scope}')
+      lines <- append(lines, face, after = i)
+    }
     writeLines(c('\\pdftrailerid{}', '\\pdfinfoomitdate=1', '\\pdfsuppressptexinfo=15', lines), path)
     status <- system2('pdflatex', c('-interaction=batchmode','-halt-on-error',path), stdout = FALSE)
     if (status != 0L) stop(paste(tail(readLines(paste0(name,'.log')), 18), collapse = '\n'))
@@ -257,6 +271,66 @@ draw_manuscript_figures <- function(folder) {
             legend.text = element_text(size = 7.2), legend.key.width = grid::unit(6, 'mm'))
     save_tex(p, 'scouting-gains', 4.0)
   }
+  if (file.exists('youth-shortlist.csv')) {
+    df <- read_plot('youth-shortlist') %>%
+      mutate(across(c(start, forecast, end), ~ .x / 1e6), score = 100 * score)
+    top <- df %>% filter(nzchar(name)) %>%
+      mutate(surname = sub('.* ', '', name),
+             surname = recode(surname, Diomande = "Diomand\\'e", Kujundzic = "Kujund\\v{z}i\\'c"),
+             player = paste0(substr(name, 1, 1), '. ', surname, ' (', years, ')'),
+             y = n() + 1 - rank)
+    # Label offsets in rank order keep ties legible without moving any observations.
+    tags <- top %>%
+      mutate(dx = c(2.2, 1.9, 2.1, 3.2, -1.7, 2.2, -1.2, -2.0, -2.1, 2.0),
+             label_y = c(.82, .575, 5.8, 1.72, .175, 3.27, 1.14, .075, 5.85, .039),
+             label_x = score + dx, align = as.integer(dx < 0))
+    heading <- theme(plot.title = element_text(size = 8.5, face = 'bold', hjust = 0),
+                     plot.title.position = 'plot')
+    prices <- c(.025,.05,.1,.25,.5,1,2,5)
+    pool <- ggplot(df, aes(score, start)) +
+      annotate('segment', x = 0, xend = 92, y = prices,
+               yend = prices, linewidth = .23, colour = '#E1E7EC') +
+      geom_point(size = 1, colour = '#A2B0BD', shape = 16) +
+      geom_segment(data = tags, aes(xend = label_x - .38 * sign(dx), yend = label_y), colour = '#7896B5', linewidth = .25) +
+      geom_point(data = top, colour = blue, size = 1.65) +
+      geom_text(data = tags, aes(x = label_x, y = label_y, hjust = align, label = paste0(surname, ' (', rank, ')')),
+                size = 2.45, colour = blue) +
+      scale_x_continuous(breaks = seq(0, 80, 20), labels = function(x) paste0(x, '\\%'), limits = c(0, 92), expand = expansion(mult = .01)) +
+      scale_y_log10(breaks = prices, labels = as.character(prices)) +
+      labs(title = '(a) Eligible outfield players', x = 'Estimated probability of a rise of at least 50\\%',
+           y = 'Starting valuation (EUR millions)') + heading + theme(panel.grid.major.y = element_blank(), panel.grid.major.x = element_line(colour = '#E9EFF4'))
+
+    # Log positions allow the smallest and largest valuations to share one axis.
+    pos <- function(x) 53.5 + 7.7 * log10(x / .05)
+    ticks <- c(.05, .2, 1, 5, 20, 50)
+    amount <- function(x) if_else(x < .1, sprintf('%.3f', x), sprintf('%.2f', x))
+    rows <- ggplot(top, aes(y = y)) +
+      annotate('rect', xmin = 0, xmax = 100, ymin = seq(1,9,2) - .5, ymax = seq(1,9,2) + .5,
+               fill = '#F1F5F8') +
+      annotate('segment', x = pos(ticks), xend = pos(ticks), y = .5, yend = 10.5, colour = '#D3DFE8', linewidth = .19) +
+      annotate('text', x = pos(ticks), y = .03, label = as.character(ticks), size = 2.3, colour = ink) +
+      annotate('text', x = c(2.9, 4.3, 19.3, 32.4, 51.1, 65, 84.4, 92, 99.6), y = 11.1, size = 2.4, fontface = 'bold',
+               label = c('No.', 'Player (age)', 'National team', 'League', 'Prob.', 'EUR millions', 'Start', 'Median', 'Dec.'),
+               hjust = c(1, 0, 0, 0, 1, .5, 1, 1, 1), colour = c(rep(ink, 7), blue, orange)) +
+      geom_text(aes(x = 2.9, label = rank), hjust = 1, colour = blue, fontface = 'bold', size = 2.45) +
+      geom_text(aes(x = 4.3, label = player), hjust = 0, size = 2.4, colour = ink) +
+      geom_text(aes(x = 19.3, label = national_team), hjust = 0, size = 2.32, colour = ink) +
+      geom_text(aes(x = 32.4, label = league), hjust = 0, size = 2.32, colour = ink) +
+      geom_text(aes(x = 51.1, label = paste0(sprintf('%.1f', score), '\\%')), hjust = 1, size = 2.45, colour = blue) +
+      geom_segment(aes(x = pos(start), xend = pos(end), yend = y), linewidth = .45, colour = stone) +
+      geom_point(aes(x = pos(start)), size = 1.65, shape = 21, colour = ink, fill = 'white', stroke = .45) +
+      geom_point(aes(x = pos(forecast)), size = 1.55, shape = 18, colour = blue) +
+      geom_point(aes(x = pos(end)), size = 1.0, shape = 16, colour = orange) +
+      geom_text(aes(x = 84.4, label = amount(start)), size = 2.45, hjust = 1, colour = ink) +
+      geom_text(aes(x = 92, label = amount(forecast)), size = 2.45, hjust = 1, colour = blue) +
+      geom_text(aes(x = 99.6, label = paste0(amount(end), if_else(fresh == 0, '$^{*}$', ''))),
+                size = 2.45, hjust = 1, colour = orange) +
+      coord_cartesian(xlim = c(-1, 100), ylim = c(-.45,11.7), expand = FALSE) +
+      labs(title = '(b) Top ten by estimated probability') +
+      theme_void(base_size = 8) + heading +
+      theme(plot.margin = margin(6, 4, 0, 4), plot.title = element_text(colour = ink))
+    save_tex(patchwork::wrap_plots(pool, patchwork::wrap_elements(full = rows), ncol = 1, heights = c(1, 1.15)), 'scouting-youth', 5.35)
+  }
   if (file.exists('learning.csv')) {
     d <- read_plot('learning') %>% mutate(panel=role_panels(role))
     best <- d %>% filter(split=='Validation') %>% group_by(panel) %>% slice_min(log_mae,n=1,with_ties=FALSE)
@@ -280,8 +354,9 @@ reproduce_comparison <- function(args) {
     files <- file.path(args[1], paste0(c('primary-scores', 'primary-validation', 'source-contrasts',
                                         'source-by-entry', 'source-entry-by-origin'), '.csv'))
     stopifnot(all(file.exists(files)), all(file.copy(files, folder)))
-    scout <- list.files(args[1], pattern = '^scouting-.*[.]csv$', full.names = TRUE)
+    scout <- list.files(args[1], pattern = '^(scouting-.*|youth-shortlist)[.]csv$', full.names = TRUE)
     if (length(scout)) stopifnot(all(file.copy(scout, folder)))
+    if (file.exists('data/diomande.jpg')) stopifnot(file.copy('data/diomande.jpg', folder))
     plot_dir <- file.path(args[1], 'figures_tables')
   }
   dir.create(plot_dir, showWarnings = FALSE, recursive = TRUE)

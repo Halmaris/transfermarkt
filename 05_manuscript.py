@@ -25,13 +25,18 @@ from interpretation import GROUPS, IMPORTANCE_REPEATS, family
 
 # Render audited R/ggplot2 data through tikzDevice and pdfLaTeX.
 
-NAMES=('sources','horizons','importance','fee-scatter','local-shap','learning','calibration','scouting-gains')
+NAMES=('sources','horizons','importance','fee-scatter','local-shap','learning','calibration','scouting-gains','scouting-youth')
 
 def statistical_figures(out):
     here=Path(__file__).resolve().parent
     with TemporaryDirectory() as tmp:
         folder=Path(tmp)
-        for key in ('source-contrasts','horizons','importance','fee-points','local-shap','learning','calibration','scouting-counts','scouting-rankings','scouting-rank-contrasts'):
+        # The manuscript uses a CC BY portrait. Reproduction without it keeps the same data.
+        for photo in (here/'artykul/figures/diomande.jpg', here/'data/diomande.jpg'):
+            if photo.exists():
+                (folder/'diomande.jpg').write_bytes(photo.read_bytes())
+                break
+        for key in ('source-contrasts','horizons','importance','fee-points','local-shap','learning','calibration','scouting-counts','scouting-rankings','scouting-rank-contrasts','youth-shortlist'):
             (folder/(key+'.csv')).write_text(out[key+'.csv'])
         env=os.environ.copy()
         env.update(PATH='/Library/TeX/texbin:'+env['PATH'],SOURCE_DATE_EPOCH='946684800',FORCE_SOURCE_DATE='1')
@@ -546,7 +551,8 @@ def scouting(root, out, n, membership):
         membership.to_csv(folder/'membership.csv', index=False)
         subprocess.run(['Rscript', '--vanilla', str(script), str(root), tmp, str(folder/'membership.csv')], check=True)
         for name in ['scouting-counts.csv', 'scouting-contrasts.csv', 'scouting-overlap.csv', 'scouting-union.csv',
-                     'scouting-rankings.csv', 'scouting-rank-contrasts.csv']:
+                     'scouting-rankings.csv', 'scouting-rank-contrasts.csv',
+                     'scouting-youth-summary.csv', 'youth-shortlist.csv']:
             out[name] = (folder/name).read_text()
     scouting_numbers(out, n)
 
@@ -612,6 +618,11 @@ def scouting_numbers(out, n):
         gain = pairs.loc[role, sample, ref, rule]
         for name, col in [('Gain','gain_pp'), ('Low','low_pp'), ('High','high_pp')]:
             n['Rank'+tag+name] = f'{gain[col]:.2f}'
+
+    youth = pd.read_csv(io.StringIO(out['scouting-youth-summary.csv'])).iloc[0]
+    n.update(YouthN=int(youth.n), YouthHits=int(youth.hits), YouthListed=int(youth.listed),
+             YouthSuccess=int(youth.listed_hits), YouthMin=int(youth.min_age),
+             YouthMax=int(youth.max_age), YouthCap=int(youth.cap_m))
 
 
 def build(root, full):

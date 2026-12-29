@@ -241,9 +241,64 @@ rank_comparison <- function(df, group, scope, pct) {
   list(rankings = outcomes, 'rank-contrasts' = contrasts)
 }
 
+# Rank the first test cohort by the three-source probability of a 50% rise.
+youth_shortlist <- function(df) {
+  players <- read.csv(file.path(root, 'Transfermarkt/indeks/identyfikatory_pilkarzy.csv.gz'),
+                      na.strings = c('', 'NA')) %>%
+    transmute(tm_id = player_id, name = coalesce(name_dcaribou, name_salimt),
+              dob = as.Date(coalesce(date_of_birth_dcaribou, date_of_birth_salimt)))
+  status <- read.csv(file.path(root, 'Eksperyment_tm_kadra365_100/dane/polrocze_urazy/zbiory',
+                               'pole/testowy/wynik.csv.gz')) %>%
+    select(tm_id, t, h, tm_eur_t, tm_eur_h, fresh = tm_wpis_w_polroczu_h)
+  june <- df %>% filter(t == '2025-06-30') %>%
+    left_join(players, by = 'tm_id', relationship = 'many-to-one') %>%
+    left_join(status, by = c('tm_id','t','h','tm_eur_t','tm_eur_h'), relationship = 'one-to-one')
+  stopifnot(nrow(june) > 0, all(june$h == '2025-12-31'), !anyNA(june$dob), all(june$fresh %in% 0:1))
+
+  # Use completed years at the origin and compare whole euros at the boundary.
+  cap <- 5e6
+  k <- 10
+  pool <- june %>%
+    mutate(years = 2025L - as.integer(format(dob, '%Y')) - (format(dob, '%m-%d') > '06-30')) %>%
+    filter(between(years, 18, 20), tm_eur_t <= cap) %>%
+    arrange(desc(tm_fifa_statsbomb_50), tm_id) %>%
+    transmute(rank = row_number(), tm_id, name = if_else(rank <= k, name, ''), years,
+              score = tm_fifa_statsbomb_50, start = tm_eur_t,
+              forecast = start * exp(tm_fifa_statsbomb_median), end = tm_eur_h,
+              fresh, hit = 2 * end >= 3 * start)
+  # Use the last domestic league appearance in the six months before the ranking.
+  leagues <- c('77' = 'Danish Superliga', '11' = 'La Liga', '7' = 'Ligue 1',
+               '88' = 'Eliteserien', '249' = 'Superettan')
+  recent <- read.csv(file.path(root, 'Proba/po_pobraniu/statsbomb_tm.csv.gz')) %>%
+    filter(tm_id %in% head(pool$tm_id, k), between(sb_date, '2025-01-01', '2025-06-30')) %>%
+    group_by(tm_id) %>% slice_max(sb_date) %>% ungroup() %>%
+    distinct(tm_id, competition_id) %>% transmute(tm_id, league = leagues[as.character(competition_id)])
+  stopifnot(nrow(recent) == k, !anyNA(recent))
+  # Use the national side behind the highest documented level at the forecast date.
+  teams <- read.csv(file.path(root, 'Cechy_dodatkowe/reprezentacja_v2/szczeble_panel.csv.gz')) %>%
+    filter(tm_id %in% head(pool$tm_id, k), t == '2025-06-30', national_team_status == 'documented_appearance',
+           appearance_by <= t) %>%
+    transmute(tm_id, national_team = if_else(national_team_level == 'senior_A', paste(team, '(senior)'), team))
+  stopifnot(nrow(teams) == k, !anyNA(teams), all(nzchar(teams$national_team)))
+  pool <- pool %>%
+    left_join(recent, by = 'tm_id', relationship = 'one-to-one') %>%
+    left_join(teams, by = 'tm_id', relationship = 'one-to-one') %>%
+    mutate(across(c(league, national_team), ~coalesce(.x, ''))) %>% select(-tm_id)
+  stopifnot(nrow(pool) >= k, !anyNA(pool), all(nzchar(head(pool$name, k))),
+            all(pool$start[pool$fresh == 0] == pool$end[pool$fresh == 0]))
+  totals <- pool %>%
+    summarise(n = n(), hits = sum(hit), carried = sum(fresh == 0), listed = k,
+              listed_hits = sum(hit[rank <= k]), listed_carried = sum(fresh[rank <= k] == 0),
+              min_age = min(years), max_age = max(years), cap_m = cap / 1e6)
+  # Only the one-row summary belongs in the public archive.
+  write.csv(pool, file.path(folder, 'youth-shortlist.csv'), row.names = FALSE)
+  write.csv(totals, file.path(folder, 'scouting-youth-summary.csv'), row.names = FALSE)
+}
+
 # Restrict first, then rebuild each date's shortlist in the audited leagues.
 compare_samples <- function(group) {
   df <- read_panel(group)
+  if (group == 'pole') youth_shortlist(df)
   panels <- list(all = df)
   # Step 05 passes the same private membership used for league-level MAE.
   if (length(args) == 3) {
