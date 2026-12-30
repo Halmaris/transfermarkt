@@ -16,7 +16,7 @@ import pandas as pd
 import torch
 from scipy.special import softmax
 
-from evaluation import CASE, NEW, candidates, fee_cohort, named, read_json, winners
+from evaluation import CASE, NEW, candidates, fee_cohort, read_json, winners
 from mixtures import RECURRENT_STUDY, fit, mixture_median, prepare
 from study_files import input_file
 
@@ -347,10 +347,14 @@ def decompose(net,predict,a,b,x,yt,cases,branch,width):
     np.testing.assert_allclose(value[-1],cases.forecast,rtol=5e-7,atol=1.)
     return pd.DataFrame([dict(tm_id=d.tm_id,player=d.player,role=d.role,t=d.t,group=g,contribution_eur=phi[i,j],reference_eur=value[0,i],forecast_eur=d.forecast,origin_eur=d.tm_eur_t) for i,d in enumerate(cases.itertuples()) for j,g in enumerate(groups)])
 
-def explain_transfers(root,out):
+def explain_transfers(root,out,players=None):
     torch.set_num_threads(1)
     out.mkdir(exist_ok=True,parents=True)
-    cases=named(root,fee_cohort(root))
+    cases=fee_cohort(root)
+    if players is not None:
+        cases=cases.loc[cases.player.isin(players)].copy()
+        if set(cases.player)!=set(players):
+            raise ValueError('Some requested players are absent from the transfer cohort.')
     curves=[];values=[]
     for role,z in winners(root).iterrows():
         meta=read_json(z.directory/'done.json');pars=meta['params']
@@ -363,7 +367,8 @@ def explain_transfers(root,out):
         fit(pars,a,b,sizes,y,sequence=kind,after_epoch=epoch_trace)
         np.testing.assert_allclose(curves[-1]['log_mae'],meta['val_log_mae'],atol=1e-8)
         a,b,sizes,y,yt,x=setup(root,role,z,True)
-        chosen=cases.loc[cases.player.isin(['Victor Froholdt','Sebastian Szymański','Lucas Chevalier']) & cases.role.eq(role)].copy()
+        chosen=cases.loc[cases.role.eq(role)].copy()
+        if chosen.empty: continue
         def local(net,predict):
             with torch.inference_mode():values.append(decompose(net,predict,a,b,x,yt,chosen,z.branch,pars['width']))
         pred,*_=fit(pars,a,b,sizes,y,sequence=kind,fitted_model=local)
@@ -374,7 +379,7 @@ def explain_transfers(root,out):
     pd.concat(values).to_csv(out/'transfer_shap.csv',index=False)
 
 
-# Grouped importance of the validation-selected three-source models in Table 3.
+# Grouped importance of the validation-selected three-source models.
 
 
 SOURCE = 'tm_fifa_statsbomb'
@@ -415,7 +420,7 @@ def check_sequence_swaps(test, x, yt, predict, baseline, repeats):
 def explain_winner(root, output, role):
     winner = candidates(root).query('role == @role and source == @SOURCE and selected').iloc[0].copy()
     if winner.model != 'mixture_both':
-        raise ValueError(f'Unexpected architecture in Table 3: {winner.model}')
+        raise ValueError(f'Unexpected validation winner: {winner.model}')
     winner['branch'] = 'both'
     directory = root / RECURRENT_STUDY / role / SOURCE / winner.branch
     meta = read_json(directory/'done.json')
@@ -461,7 +466,7 @@ def explain_winner(root, output, role):
 
 
 def importance_exhibits(root, primary):
-    """Verify family summaries against all permutation repeats, local SHAP and Table 3."""
+    """Verify family summaries against all permutation repeats, local SHAP and the selected models."""
     rows, permutations = [], []
     for chosen in primary.loc[primary.source.eq(SOURCE)].itertuples():
         archive = root/RECURRENT_STUDY/chosen.role/SOURCE/'both'

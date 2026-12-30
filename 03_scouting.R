@@ -300,7 +300,7 @@ compare_samples <- function(group) {
   df <- read_panel(group)
   if (group == 'pole') youth_shortlist(df)
   panels <- list(all = df)
-  # Step 05 passes the same private membership used for league-level MAE.
+  # Optionally use the same player dates as the league coverage analysis.
   if (length(args) == 3) {
     membership <- read.csv(args[3]) %>% filter(role == group)
     df <- inner_join(df, membership, by = c('tm_id','t'), relationship = 'one-to-one')

@@ -67,7 +67,7 @@ def origin_leagues(root, cohorts):
     return pd.concat(rows,ignore_index=True)
 
 
-def coverage_exhibits(root, errors, catalog, cohorts, numbers):
+def coverage_analysis(root, errors, catalog, cohorts):
     rounds = club_rounds(root)
     labels = origin_leagues(root,cohorts)
     obs = errors.merge(labels,on=['role',*KEY],validate='one_to_one')
@@ -88,7 +88,7 @@ def coverage_exhibits(root, errors, catalog, cohorts, numbers):
     pairs = obs[['role',*KEY,'league','carried','base_error','full_error']].copy()
     for tag,leagues in samples.items():
         pairs[tag] = pairs.league.isin(leagues).astype(int)
-    ranking = Path(__file__).resolve().parents[1]/'04_tables_figures.R'
+    ranking = Path(__file__).resolve().parents[1]/'03_bootstrap.R'
     job = subprocess.run(['Rscript','--vanilla',str(ranking),'--league-sensitivity',str(DRAWS),str(SEED)],
                          input=pairs.to_csv(index=False),text=True,capture_output=True)
     if job.returncode:
@@ -108,29 +108,4 @@ def coverage_exhibits(root, errors, catalog, cohorts, numbers):
         delta,lo,hi = intervals(test.index.get_level_values('tm_id'),(x-y)[:,None])[0]
         old.append(dict(role=role,base_model=a,full_model=b,n=len(x),base_mae=x.mean(),full_mae=y.mean(),
                         gain_eur=delta,lower_eur=lo,upper_eur=hi,gain_pct=100*delta/x.mean()))
-    early = counts.loc[counts.role.eq('pole') & counts.t.eq(WINDOWS[0][0])]
-    numbers['RecoveredEarlyLeagues'] = int(early.carried_domestic_match.sum())
-    numbers['MissingEarlyLeagues'] = numbers['RecoveredEarlyLeagues']+int(early.carried_unknown.sum())
-    numbers['RoundLeagues'] = len(samples['every_club'])
-    numbers['OrigCandidates'] = int((~catalog.model.str.startswith('mixture_')).sum())
-    numbers['AddedCandidates'] = len(catalog)-numbers['OrigCandidates']
-    numbers['AllCandidates'] = len(catalog)
-    numbers['WinningMixtures'] = int(catalog.loc[catalog.selected].model.str.startswith('mixture_').sum())
-    numbers['OldOutGain'] = f"{old[0]['gain_pct']:.2f}"
-    numbers['SalimLast'] = pd.Timestamp(pd.read_csv(root/'Transfermarkt/indeks/wyceny_wedlug_zrodla.csv')
-        .loc[lambda d:d.source.str.contains('salimt'),'max_date'].max()).strftime('%d %B %Y')
-    second_tiers = ['ES2','IT2','FR2','L2']
-    numbers['SecondTierCarry'] = int(counts.loc[counts.league.isin(second_tiers),'carried'].sum())
-    numbers['TotalTestCarry'] = int(counts.carried.sum())
-    for role,prefix in [('pole','Out'),('bramka','GK')]:
-        for sample,tag in [('all','All'),('every_club','Covered'),('four_fifths','Relaxed')]:
-            for origin,label in [('pooled',''),(WINDOWS[0][0],'First'),(WINDOWS[1][0],'Second')]:
-                r = summary.loc[(summary.role==role)&(summary['sample']==sample)&(summary.origin==origin)].iloc[0]
-                key = prefix+tag+label
-                for suffix,col in [('N','n'),('Carry','carried')]:
-                    numbers[key+suffix]=int(r[col])
-                for suffix,col in [('Pct','gain_pct'),('Lo','lower_pct'),('Hi','upper_pct')]:
-                    numbers[key+suffix]=f'{r[col]:.2f}'
-    return {'league-rounds.csv':rounds.sort_values(['league','t']).to_csv(index=False),
-            'league-entries.csv':counts.to_csv(index=False),'league-sensitivity.csv':summary.to_csv(index=False),
-            'original-source-comparison.csv':pd.DataFrame(old).to_csv(index=False)}, pairs[['role', *KEY, 'every_club']]
+    return rounds, counts, summary, pd.DataFrame(old), pairs[['role', *KEY, 'every_club']]

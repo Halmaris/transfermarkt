@@ -99,4 +99,3 @@ if __name__ == '__main__':
         if not (BASE/'prepared').exists():
             prepare()
         subprocess.run([sys.executable, '03_fit.py', '--demo', '--workers', str(args.workers)], check=True)
-        subprocess.run(['Rscript', '--vanilla', '04_tables_figures.R', str(BASE/'scores')], check=True)

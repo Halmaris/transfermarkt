@@ -30,11 +30,11 @@ def check_medians(df):
     assert (p[z==0,0]<=.5).all() and (p[z==0,2]<=.5).all()
 
 
-def tabular_exhibits(root,cohorts,selected,n,row,table,labels):
+def tabular_comparison(root,cohorts,selected):
     dated = []
     exp=root/NEW
-    metric_rows=[];contrasts=[];diagnostics=[];settings=[];body=[];source_effects=[]
-    for role,tag in zip(ROLES,['Out','GK']):
+    metric_rows=[];contrasts=[];diagnostics=[];settings=[];source_effects=[]
+    for role in ROLES:
         abs_loss={}
         ds=cohorts[CASE,role]
         t=ds['testowy']
@@ -93,68 +93,12 @@ def tabular_exhibits(root,cohorts,selected,n,row,table,labels):
                       multiclass_brier=np.square(probs-onehot).sum(1).mean(),
                       prior_brier=np.square(priors-onehot).sum(1).mean())
             diagnostics.append(diag)
-            if source==SOURCES[-1]:
-                n[tag+'MixtureZero']=f'{zero.mean()*100:.1f}'
-                n[tag+'TrueZero']=f'{stay.mean()*100:.1f}'
         source_pairs=[('Add EA to TM',SOURCES[1],SOURCES[0]),('Add SB to TM',SOURCES[2],SOURCES[0]),
                       ('Add EA to TM + SB',SOURCES[3],SOURCES[2]),('Add SB to TM + EA',SOURCES[3],SOURCES[1])]
         est=intervals(ids,np.column_stack([abs_loss[a]-abs_loss[b] for _,a,b in source_pairs]))
         for (contrast,_,_),(value,low,high) in zip(source_pairs,est):
             source_effects.append(dict(role=role,contrast=contrast,estimate=value,lower=low,upper=high))
-    data=pd.DataFrame(metric_rows)
-    delta=pd.DataFrame(contrasts)
-    for role in ROLES:
-        test=data.query('role==@role and model=="mixture" and sample=="all"').set_index('source')
-        paired=delta.query('role==@role and reference=="scalar_mlp"').set_index('source')
-        scalar=data.query('role==@role and model=="scalar_mlp" and sample=="all"').set_index('source')
-        for source in SOURCES:
-            x=test.loc[source];difference=paired.loc[source]
-            values=[scalar.loc[source,'mae_eur'],x.mae_eur]
-            np.testing.assert_allclose(values[1]-values[0],difference.delta_MAE_EUR,atol=1e-6)
-            cells=[f'{v/1000:,.1f}' for v in values]
-            if values[0]!=values[1]:
-                j=int(np.argmin(values))
-                cells[j]=r'\textbf{'+cells[j]+'}'
-            dat=difference[['delta_MAE_EUR','lower','upper']].to_numpy(dtype=float)/1000
-            name='Outfield' if role=='pole' else 'GK'
-            body.append(row(name,labels[source],*cells,f'{dat[0]:+.1f} [{dat[1]:+.1f}, {dat[2]:+.1f}]'))
-
-    optima=pd.DataFrame(settings)
-    n['DirectionSelected']=int(optima.would_select_mixture.sum())
-    for role,tag in zip(ROLES,['Out','GK']):
-        sub=delta.query('role==@role and reference=="scalar_mlp"')
-        effect=sub.set_index('source').loc[SOURCES[-1]]
-        for k,field in [('Gain','delta_MAE_EUR'),('Low','upper'),('High','lower')]:
-            n[tag+'Mixture'+k]=f'{-effect[field]/1000:.1f}'
-        n[tag+'DirectionWins']=int(sub.delta_MAE_EUR.lt(0).sum())
-        a=data.query('role==@role and source=="tm_fifa_statsbomb"')
-        for sample,label in [('changed','Changed'),('unchanged','Stay')]:
-            values=a.query('sample==@sample').set_index('model').mae_eur
-            n[tag+'Direction'+label]=f'{(values["mixture"]-values["scalar_mlp"])/1000:+.1f}'
-    n['DirectionTrials']=N_TRIALS*len(settings)
-    assert len(settings)==8 and len(data)==8*4*3
-    hyper=[]
-    for z in optima.itertuples():
-        role='Outfield' if z.role=='pole' else 'GK'
-        hyper.append(row(role,labels[z.source],z.width,z.embedding_dim,f'{z.dropout:.3f}',f'{z.lr:.5f}',z.epochs,
-                         f'{z.parameters:,}',f'{z.fit_s:.2f}',f'{z.predict_s*1000:.1f}'))
-    source_df=pd.DataFrame(source_effects)
-    z=source_df.set_index(['role','contrast']).loc['pole','Add SB to TM + EA']
-    n.update(MixEventsGivenEAGain=-z.estimate/1000,MixEventsGivenEALow=-z.upper/1000,MixEventsGivenEAHigh=-z.lower/1000)
-    source_rows=[]
-    for contrast,part in source_df.groupby('contrast',sort=False):
-        result=[]
-        for role in ROLES:
-            z=part.set_index('role').loc[role]
-            estimate=f'{z.estimate/1000:+.1f}'
-            if z.lower>0 or z.upper<0:estimate=r'\textbf{'+estimate+'}'
-            result.append(f'{estimate} [{z.lower/1000:+.1f}, {z.upper/1000:+.1f}]')
-        source_rows.append(row(contrast,*result))
-    return pd.DataFrame(dated), {'direction-optima.tex':table('llrrrrrrrr',['Role','Inputs','$w$','Emb.','Drop.','Rate','Ep.','Weights','Fit (s)','Pred. (ms)'],hyper),
-            'direction-sources.tex':table('lrr',['Source comparison',r'Outfield: $\Delta$MAE [95\% CI]',r'Goalkeepers: $\Delta$MAE [95\% CI]'],source_rows),
-            'direction-sources.csv':source_df.to_csv(index=False),'direction.tex':table('llrrr',['Role','Inputs',r'Scalar MAE $\downarrow$',r'Mixture MAE $\downarrow$',r'$\Delta$MAE [95\% CI]'],body),
-            'direction-metrics.csv':data.to_csv(index=False),'direction-contrasts.csv':delta.to_csv(index=False),
-            'direction-diagnostics.csv':pd.DataFrame(diagnostics).to_csv(index=False),'direction-settings.csv':pd.DataFrame(settings).to_csv(index=False)}
+    return tuple(map(pd.DataFrame, (dated, metric_rows, contrasts, diagnostics, settings, source_effects)))
 
 
 # Reconcile each recurrent direction forecast with its tabular comparator on identical rows.
@@ -237,40 +181,6 @@ def compare(root,partial=False):
     return tuple(map(pd.DataFrame,(metrics,diff,settings,selection,bench)))
 
 
-def recurrent_exhibits(root,n,row,table,labels):
-    m,d,s,w,bench=compare(root)
-    assert len(s)==24 and len(w)==8 and len(m)==72 and len(d)==24
-    n['RecurrentTrials']=N_TRIALS*len(jobs())
-    n['RecurrentWins']=int(w.branch.ne('tabular').sum())
-    body=[]
-    for role in ROLES:
-        for source in SOURCES:
-            data=m.query('role==@role and source==@source and sample=="all"').set_index('branch')
-            cols=[]
-            for b in ORDER:
-                if b not in data.index:
-                    cols.append('---');continue
-                v=data.loc[b]
-                price=f'{v.mae_eur/1000:,.1f}'
-                cols.append(r'\textbf{'+price+'}' if v.selected else price)
-            body.append(row('Outfield' if role=='pole' else 'GK',labels[source],*cols))
-    for role,tag in zip(ROLES,['Out','GK']):
-        winner=w[(w.role==role)&(w.source==SOURCES[-1])]
-        n[tag+'RecurrentName']=NAMES[winner.iloc[0].branch].lower()
-    chosen=[]
-    for z in w.itertuples():
-        vals=s[(s.role==z.role)&(s.source==z.source)&(s.branch==z.branch)].iloc[0]
-        cell=lambda k:str(int(vals[k])) if pd.notna(vals.get(k)) else '---'
-        chosen.append(row('Outfield' if z.role=='pole' else 'GK',labels[z.source],NAMES[z.branch],
-                          cell('width'),cell('embedding_dim'),cell('gru_hidden'),cell('views_hidden'),
-                          f'{vals.dropout:.3f}',f'{vals.lr:.5f}',cell('epochs'),f'{vals.parameters:,.0f}'))
-    chosen_tex=table('lllrrrrrrrr',['Role','Inputs','Branch','$w$','Emb.','Match','View','Drop.','Rate','Ep.','Weights'],chosen)
-    mae_header=['Role','Inputs',*[name+r' $\downarrow$' for name in ('Tabular','Matches','Readership','Both')]]
-    return {'recurrent-optima.tex':chosen_tex,'recurrent-mae.tex':table('llrrrr',mae_header,body),
-            'recurrent-metrics.csv':m.to_csv(index=False),'recurrent-contrasts.csv':d.to_csv(index=False),
-            'recurrent-benchmarks.csv':bench.to_csv(index=False),'recurrent-settings.csv':s.to_csv(index=False),'recurrent-selection.csv':w.to_csv(index=False)}
-
-
 # A validation-calibrated zero threshold for the scalar tabular MLP.
 
 
@@ -323,15 +233,11 @@ def choose_threshold(y, pred):
     return float(thresholds[np.argmin(extra_loss)])
 
 
-def threshold_exhibits(root, cohorts, row, labels):
+def threshold_comparison(root, cohorts):
     val = pd.read_csv(root/OUTPUT/VALIDATION, float_precision='round_trip')
     assert set(val.groupby(['role','source']).groups) == {(r,s) for r in ROLES for s in SOURCES}
-    records, comparisons, lines = [], [], []
+    records, comparisons = [], []
     for role in ROLES:
-        if role != ROLES[0]:
-            lines.append(r'\midrule')
-        label = 'Outfield' if role == 'pole' else 'GK'
-        heading = rf'\multirow[c]{{{len(SOURCES)}}}{{*}}{{{label}}}'
         test = cohorts[CASE,role]['testowy']
         target = cohorts[CASE,role]['walidacyjny']
         assert target.h.max() <= test.index.get_level_values('t').min()
@@ -363,16 +269,4 @@ def threshold_exhibits(root, cohorts, row, labels):
             for other,(est,lo,hi) in zip(('scalar','mixture'),intervals(test.index.get_level_values('tm_id'),d)):
                 comparisons.append(dict(role=role,source=source,reference=other,threshold_minus_reference_mae=est,
                                         lower_eur=lo,upper_eur=hi))
-            cells = [heading if source == SOURCES[0] else '', labels[source], f'{tau:.4f}']
-            for j in range(3):
-                for value in metrics[:,j]:
-                    s = f'{value/1e6:.3f}' if j<2 else f'{value:.2f}'
-                    cells.append(r'\textbf{'+s+'}' if value==metrics[:,j].min() else s)
-            lines.append(row(*cells))
-    grouped = [r'\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llr*{9}{r}@{}}', r'\toprule',
-               row(r'\theadspan{Role}',r'\theadspan{Inputs}',r'\theadspan{$\tau$}',r'\multicolumn{3}{c}{MAE $\downarrow$}',
-                   r'\multicolumn{3}{c}{RMSE $\downarrow$}',r'\multicolumn{3}{c}{MAPE $\downarrow$}'),
-               r'\cmidrule(lr){4-6}\cmidrule(lr){7-9}\cmidrule(lr){10-12}',
-               row('','','',*(['MLP','Thr.','Mix.']*3)),r'\midrule',*lines,r'\bottomrule',r'\end{tabular*}']
-    return {'threshold.tex':'\n'.join(grouped)+'\n','threshold-metrics.csv':pd.DataFrame(records).to_csv(index=False),
-            'threshold-contrasts.csv':pd.DataFrame(comparisons).to_csv(index=False)}
+    return pd.DataFrame(records), pd.DataFrame(comparisons)

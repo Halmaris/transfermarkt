@@ -153,7 +153,7 @@ def primary_bounds(root, out, workers):
         for setting in ['refit', 'bounded']:
             df = pd.DataFrame(dict(base_error=base[setting], full_error=errors[role, 'tm_fifa_statsbomb'][setting]))
             pairs.append(df.reset_index().assign(role=role, setting=setting))
-    script = Path(__file__).with_name('04_tables_figures.R')
+    script = Path(__file__).with_name('03_bootstrap.R')
     result = subprocess.run(['Rscript', '--vanilla', str(script), '--primary-bounds', str(DRAWS), str(SEED)],
                             input=pd.concat(pairs).to_csv(index=False), capture_output=True, text=True)
     if result.returncode:

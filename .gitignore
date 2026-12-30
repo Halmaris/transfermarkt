@@ -4,8 +4,8 @@
 !/README.md
 !/LICENSE
 !/requirements.txt
-!/[0-9][0-9]_*.py
-!/[0-9][0-9]_*.R
+!/0[0-3]_*.py
+!/0[0-3]_*.R
 !/code/
 !/code/*.py
 !/data/
