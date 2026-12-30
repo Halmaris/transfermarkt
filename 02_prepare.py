@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -105,11 +106,16 @@ def enrich(base, panel, daily_file, out):
                 raise ValueError('Missing dates in the readership register')
             np.savez_compressed(target/'odslony_dzienne.npz', tm_id=keys.tm_id.to_numpy('int64'),
                                 t=keys.t.to_numpy('U10'), views=views[position])
+            # A reconstructed sequence only exists for this Python process.
             for name in ('wynik.csv.gz', 'mecze_statsbomb.csv.gz'):
-                (target/name).symlink_to(os.path.relpath(input_file(source/name), target))
+                original = input_file(source/name)
+                if name == 'mecze_statsbomb.csv.gz' and not (source/name).is_file():
+                    shutil.copyfile(original, target/name)
+                else:
+                    (target/name).symlink_to(os.path.relpath(original, target))
             for variant in VARIANTS:
                 name = f'X_{variant}.csv.gz'
-                x = pd.read_csv(source/name, **opts).set_index(KEY, verify_integrity=True)
+                x = pd.read_csv(input_file(source/name), **opts).set_index(KEY, verify_integrity=True)
                 pd.testing.assert_index_equal(x.index, index)
                 df = pd.concat([x.drop(columns=OLD_CAPS), aligned], axis=1, verify_integrity=True)
                 df.to_csv(target/name, compression={'method': 'gzip', 'compresslevel': 2, 'mtime': 0})

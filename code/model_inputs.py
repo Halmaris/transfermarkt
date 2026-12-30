@@ -44,7 +44,7 @@ def wczytaj_zbior(folder, grupa, wariant, zbior, sekwencje=False, *, folder_sele
     cats = dtypes.loc[dtypes['type'].eq('category') & dtypes['table'].ne('sekwencja_statsbomb'), 'field']
     # Keep literal league and country codes. Empty fields are missing.
     opts = {'keep_default_na': False, 'na_values': ['']}
-    x = pd.read_csv(directory/f'X_{wariant}.csv.gz', dtype=dict.fromkeys(cats, 'string'), **opts).set_index(KEYS, verify_integrity=True)
+    x = pd.read_csv(input_file(directory/f'X_{wariant}.csv.gz'), dtype=dict.fromkeys(cats, 'string'), **opts).set_index(KEYS, verify_integrity=True)
     for field in x.columns.difference(cats):
         x[field] = pd.to_numeric(x[field], errors='raise').astype('float64')
     target = pd.read_csv(input_file(directory/'wynik.csv.gz'), **opts).set_index(KEYS, verify_integrity=True)
