@@ -275,6 +275,9 @@ def extended(root,fees,shortlist,n,row,table,vector,labels,models,validation_by_
                 deal,=fees.loc[fees.tm_id.eq(ident)&fees.t.eq(date)].itertuples(index=False)
                 for key,amount in [('Origin',deal.tm_eur_t),('Forecast',deal.forecast),('Fee',deal.fee_eur),('End',deal.tm_eur_h)]:
                     n[tag+key]=f'{amount/1e6:.2f}'
+                if tag=='Chevalier':
+                    n[tag+'Reference']=f'{example.reference_eur.iloc[0]/1e6:.2f}'
+                    n[tag+'Net']=f'{example.contribution_eur.sum()/1e6:.2f}'
                 if tag=='Froholdt':
                     n[tag+'Events']=f"{example.at['Match events','contribution_eur']/1e6:.2f}"
                     n[tag+'Context']=f"{example.at['Player and club context','contribution_eur']/1e6:.2f}"
