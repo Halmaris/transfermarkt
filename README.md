@@ -89,6 +89,14 @@ The public file `scouting-youth-summary.csv` contains only aggregate counts and 
 
 For the optional circular portrait in panel (a), save the [433 × 649 Wikimedia Commons photograph](https://commons.wikimedia.org/wiki/Special:PermanentLink/1313178934) as `data/diomande.jpg` before rendering. The credited photographer is IDontHaveSkype (20 June 2026, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The plot crops the face and scales it down. The photograph is illustrative and postdates the forecast. Without the file the point and its label remain. The photograph is excluded from Git.
 
+The fee plot and the local Shapley panels use the same three optional portraits. Download the original JPEGs from the linked Wikimedia Commons records to `data/` before step 05. The photographs are illustrative only and are excluded from Git. The script clips the faces in TeX and preserves the data points. Credit the photographs and further crops separately from the plot.
+
+| File | Photograph and source | Licence of the portrait |
+|---|---|---|
+| `froholdt.jpg` | [Victor Froholdt, Werner100359, cropped by Ulubiony](https://commons.wikimedia.org/wiki/Special:PermanentLink/1238792718) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| `szymanski.jpg` | [Sebastian Szymański, Jacek Stanislawek, cropped by NullReason](https://commons.wikimedia.org/wiki/Special:PermanentLink/1239916411) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| `chevalier.jpg` | [Lucas Chevalier, Paté kroute](https://commons.wikimedia.org/wiki/Special:PermanentLink/1100626048) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+
 To regenerate both cohorts from archived forecasts, run `python 05_manuscript.py --root private/data --out results/manuscript`. Step 05 passes `03_scouting.R` a temporary, private list of player–date memberships from the league coverage audit. The `every_club` analysis first restricts the pool to the 15 leagues meeting the criterion in both windows, then rebuilds each shortlist. For the full cohort alone, run `Rscript --vanilla 03_scouting.R private/data results/refit` after scoring the original study. It requires `primary-scores.csv`, the original test matrices and both sets of saved predictions. Neither command retrains a network.
 
 For each role and source set we pair the validation-selected distributional network with a scalar MLP using the same feature mask and recurrent inputs. The scores are predicted log change (`scalar`), the distributional median (`median`), the probability of any increase (`up`) and the probability of reaching the stated threshold (`tail`). The last three come from the same fitted network. For any increase, `up` and `tail` coincide.

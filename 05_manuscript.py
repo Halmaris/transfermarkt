@@ -31,11 +31,12 @@ def statistical_figures(out):
     here=Path(__file__).resolve().parent
     with TemporaryDirectory() as tmp:
         folder=Path(tmp)
-        # The manuscript uses a CC BY portrait. Reproduction without it keeps the same data.
-        for photo in (here/'artykul/figures/diomande.jpg', here/'data/diomande.jpg'):
-            if photo.exists():
-                (folder/'diomande.jpg').write_bytes(photo.read_bytes())
-                break
+        # The optional portraits do not affect any plotted values.
+        for filename in ('diomande.jpg', 'froholdt.jpg', 'szymanski.jpg', 'chevalier.jpg'):
+            for photo in (here/'artykul/figures'/filename, here/'data'/filename):
+                if photo.is_file():
+                    (folder/filename).write_bytes(photo.read_bytes())
+                    break
         for key in ('source-contrasts','horizons','importance','fee-points','local-shap','learning','calibration','scouting-counts','scouting-rankings','scouting-rank-contrasts','youth-shortlist'):
             (folder/(key+'.csv')).write_text(out[key+'.csv'])
         env=os.environ.copy()
@@ -623,6 +624,14 @@ def scouting_numbers(out, n):
     n.update(YouthN=int(youth.n), YouthHits=int(youth.hits), YouthListed=int(youth.listed),
              YouthSuccess=int(youth.listed_hits), YouthMin=int(youth.min_age),
              YouthMax=int(youth.max_age), YouthCap=int(youth.cap_m))
+    # Compute lift from the unrounded hit rates for this single forecast date.
+    top = pd.read_csv(io.StringIO(out['youth-shortlist.csv'])).head(int(youth.listed))
+    danish = top.loc[top.league.eq('Danish Superliga')]
+    assert len(danish) > 0 and danish.hit.all()
+    precision = youth.listed_hits / youth.listed
+    rate = youth.hits / youth.n
+    n.update(YouthPrecision=f'{100*precision:.0f}', YouthBase=f'{100*rate:.1f}',
+             YouthLift=f'{precision/rate:.2f}', YouthDanish=len(danish))
 
 
 def build(root, full):

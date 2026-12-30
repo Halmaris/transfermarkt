@@ -102,6 +102,33 @@ draw_manuscript_figures <- function(folder) {
           legend.key.height = grid::unit(2.5, 'mm'), plot.margin = margin(4, 6, 3, 5)))
   on.exit(theme_set(old_theme), add = TRUE)
   role_panels <- function(x) factor(x, c('pole','bramka'), c('(a) Outfield','(b) Goalkeepers'))
+  # Both transfer figures use the same photographs and face crops (in PDF points).
+  photos <- c(Froholdt = 'froholdt.jpg', Szyma = 'szymanski.jpg', Chevalier = 'chevalier.jpg',
+              Diomand = 'diomande.jpg')
+  crops <- c(Froholdt = '51 210 289 448', Szyma = '31 169 201 339',
+             Chevalier = '216 1298 966 2048', Diomand = '126 520 236 630')
+  examples <- c('Froholdt', 'Szyma', 'Chevalier')
+  with_faces <- all(file.exists(photos[examples]))
+
+  # Anchor the circle to the label. The data point stays at its original coordinates.
+  portrait <- function(lines, player, dx, dy, radius) {
+    if (!file.exists(photos[player])) return(lines)
+    label <- if (player == 'Diomand') 'Diomand.*[(]4[)]' else player
+    i <- grep(label, lines)
+    stopifnot(length(i) == 1)
+    anchor <- sub('.* at (\\([0-9., ]+\\)) .*', '\\1', lines[i])
+    if (player == 'Diomand')
+      lines[i] <- sub('{Diomand', '{\\hspace*{42pt}Diomand', lines[i], fixed = TRUE)
+    face <- c(sprintf('\\begin{scope}[shift={%s},shift={(%s,%s)}]', anchor, dx, dy),
+              sprintf('\\fill[white] (0,0) circle (%spt);', radius + 1),
+              sprintf('\\begin{scope}\\clip (0,0) circle (%spt);', radius - .4),
+              sprintf('\\node[inner sep=0pt] at (0,0) {\\includegraphics[viewport=%s,clip,width=%spt]{%s}};',
+                      crops[player], 2 * radius, photos[player]),
+              sprintf('\\end{scope}\\draw[draw=drawColor,line width=.6pt] (0,0) circle (%spt);', radius),
+              '\\end{scope}')
+    append(lines, face, after = i)
+  }
+
   # All labels pass through TeX. Fixed metadata lets the audit compare rerendered vector PDFs.
   save_tex <- function(p, name, height) {
     path <- paste0(name, '.tex')
@@ -110,20 +137,15 @@ draw_manuscript_figures <- function(folder) {
     print(p)
     dev.off()
     lines <- readLines(path, warn = FALSE)
-    # Attach the licensed face crop to the plotted label, leaving its data point visible.
-    if (name == 'scouting-youth' && file.exists('diomande.jpg')) {
-      i <- grep('Diomand.*[(]4[)]', lines)
-      stopifnot(length(i) == 1)
-      anchor <- sub('.* at (\\([0-9., ]+\\)) .*', '\\1', lines[i])
-      lines[i] <- sub('{Diomand', '{\\hspace*{31pt}Diomand', lines[i], fixed = TRUE)
-      face <- c(paste0('\\begin{scope}[shift={', anchor, '},shift={(8.7,2.3)}]'),
-                '\\fill[white] (0,0) circle (10.7pt);',
-                '\\begin{scope}\\clip (0,0) circle (9.3pt);',
-                '\\node[inner sep=0pt] at (0,0) {\\includegraphics[viewport=134 534 228 628,clip,width=19.4pt]{diomande.jpg}};',
-                '\\end{scope}\\draw[draw=drawColor,line width=.55pt] (0,0) circle (9.7pt);',
-                '\\end{scope}')
-      lines <- append(lines, face, after = i)
-    }
+    if (name == 'scouting-youth')
+      lines <- portrait(lines, 'Diomand', 11.6, 2.3, 13)
+    if (name == 'fee-scatter')
+      lines <- lines %>%
+        portrait('Froholdt', -40.5, 2.3, 17.5) %>%
+        portrait('Szyma', -43, 2.3, 17.5) %>%
+        portrait('Chevalier', 41, 8, 17.5)
+    if (name == 'local-shap' && with_faces)
+      for (player in examples) lines <- portrait(lines, player, 0, 34, 24)
     writeLines(c('\\pdftrailerid{}', '\\pdfinfoomitdate=1', '\\pdfsuppressptexinfo=15', lines), path)
     status <- system2('pdflatex', c('-interaction=batchmode','-halt-on-error',path), stdout = FALSE)
     if (status != 0L) stop(paste(tail(readLines(paste0(name,'.log')), 18), collapse = '\n'))
@@ -176,14 +198,16 @@ draw_manuscript_figures <- function(folder) {
     accents <- c('Á'="\\'{A}", 'ü'='\\"{u}', 'ğ'='\\u{g}', 'ć'="\\'{c}", 'ń'="\\'{n}")
     for (ch in names(accents)) cases$short <- gsub(ch, accents[[ch]], cases$short, fixed=TRUE)
     # The two cases at the same coordinates start their labels on opposite sides.
-    offset <- c(.8,2,1.3,1.2,-1.7,1.3,-1.7,-1.1,1.3,-1.8)
+    offset <- c(.8,2,1.3,1.2,-1.7,1.3,-1.7,-1.1,1.3,-1.35)
+    # Reserve space for portraits without moving the observations.
+    side <- case_when(grepl('Chevalier', cases$short) ~ 1.4, grepl('Szyma', cases$short) ~ -3.64, TRUE ~ 0)
     p <- ggplot(shown,aes(x,y)) +
       geom_abline(slope=1,intercept=0,colour=orange,linetype=2,linewidth=.45) +
       geom_hline(yintercept=0,colour=stone,linewidth=.35) +
       geom_vline(xintercept=0,colour=stone,linewidth=.35) +
       geom_point(shape=16,colour='#65778A',alpha=.58,size=1.5) +
       geom_point(data=cases,shape=16,colour=blue,size=2.2) +
-      ggrepel::geom_label_repel(data=cases,aes(label=short),seed=42,nudge_y=offset,
+      ggrepel::geom_label_repel(data=cases,aes(label=short),seed=42,nudge_x=side,nudge_y=offset,
         xlim=c(-10.5,14),ylim=c(-5.3,10.5),max.overlaps=Inf,max.iter=6000,max.time=Inf,
         min.segment.length=0,point.padding=.28,box.padding=.28,label.padding=.13,
         label.size=.1,colour=blue,fill='white',size=2.65,segment.colour=blue,segment.size=.27) +
@@ -216,7 +240,19 @@ draw_manuscript_figures <- function(folder) {
         labs(title=z$panel[1],x=NULL,y=NULL) + theme(plot.title=element_text(size=8,face='bold'),
           panel.grid.major.y=element_blank(),axis.text.y=element_text(size=6.6))
     })
-    p <- patchwork::wrap_plots(parts,ncol=1) + patchwork::plot_annotation(caption='EUR millions; each panel has its own horizontal scale.')
+    # Use one aligned portrait column for the three players when photos are available.
+    if (with_faces) {
+      labels <- lapply(names(parts), function(label) {
+        ggplot() + annotate('text', x = 0, y = -.61, label = label, size = 2.75,
+                            colour = ink, fontface = 'bold') +
+          coord_cartesian(xlim = c(-1,1), ylim = c(-1,1), expand = FALSE) + theme_void()
+      })
+      bars <- lapply(parts, function(p) p + labs(title = NULL))
+      p <- patchwork::wrap_plots(c(labels, bars), ncol = 2, byrow = FALSE, widths = c(73, 265))
+    } else {
+      p <- patchwork::wrap_plots(parts, ncol = 1)
+    }
+    p <- p + patchwork::plot_annotation(caption = 'EUR millions; each panel has its own horizontal scale.')
     save_tex(p,'local-shap',5.05)
   }
   if (file.exists('calibration.csv')) {
@@ -281,8 +317,8 @@ draw_manuscript_figures <- function(folder) {
              y = n() + 1 - rank)
     # Label offsets in rank order keep ties legible without moving any observations.
     tags <- top %>%
-      mutate(dx = c(2.2, 1.9, 2.1, 3.2, -1.7, 2.2, -1.2, -2.0, -2.1, 2.0),
-             label_y = c(.82, .575, 5.8, 1.72, .175, 3.27, 1.14, .075, 5.85, .039),
+      mutate(dx = c(2.65, 1.9, 2.1, 4.1, -1.7, 1.5, -1.2, -2.0, -2.1, 2.0),
+             label_y = c(.78, .575, 5.8, 1.72, .175, 3.62, 1.14, .075, 5.85, .039),
              label_x = score + dx, align = as.integer(dx < 0))
     heading <- theme(plot.title = element_text(size = 8.5, face = 'bold', hjust = 0),
                      plot.title.position = 'plot')
